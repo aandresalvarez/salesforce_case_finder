@@ -954,7 +954,7 @@ def render(*, run_id: str | None = None) -> None:
                 auto_upload=True,
                 max_file_size=20 * 1024 * 1024,
             )
-            .props('accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg" flat bordered')
+            .props('accept=".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.csv" flat bordered')
             .classes("max-w-xs")
         )
         notes_button = ui.button("Add meeting notes", on_click=meeting_notes).props("flat no-caps")

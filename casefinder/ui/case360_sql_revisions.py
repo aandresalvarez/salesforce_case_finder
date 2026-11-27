@@ -8,6 +8,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
+from .case360_study_lists import render_study_list
 
 
 def verified_revisions(history: dict, result: dict, reference: dict) -> list[dict]:
@@ -220,6 +221,8 @@ def render_versions(result: dict, run_id: str, reference: dict,
                 if check["status"] == "author_ready":
                     ui.link("Continue with the SQL author", "/case360")
             if not records:
+                render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
+                                  None, 0, load)
                 original()
                 return
             options = {0: "V1 · Original analysis and answers"}
@@ -232,10 +235,15 @@ def render_versions(result: dict, run_id: str, reference: dict,
                 body.clear()
                 with body:
                     if selected.value == 0:
+                        render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
+                                          None, version, load)
                         original()
                     else:
-                        render_revision(next(r for r in records if r["revision"] == selected.value),
-                                        run_id, validations)
+                        record = next(r for r in records if r["revision"] == selected.value)
+                        parent = next(p for p in result["packages"]
+                                      if p["package_sha256"] == record["parent"]["package_sha256"])
+                        render_study_list(client, run_id, reference, parent, record, version, load)
+                        render_revision(record, run_id, validations)
             selected.on_value_change(show)
             show()
     with host:
