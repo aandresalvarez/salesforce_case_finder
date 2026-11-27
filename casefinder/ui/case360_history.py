@@ -15,7 +15,7 @@ ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
 def render_history(on_clear: Callable[[], None] | None = None) -> None:
     ui.label("Local history").classes("cf-h2")
-    status = ui.label("Refresh history to inspect saved work.")
+    status = ui.label("Loading saved requests…")
     selection = ui.select({}, multiple=True, value=[], label="Saved requests").classes("w-full")
     all_runs = ui.checkbox("All local history", value=False)
     resources = ui.checkbox("Also remove unused imported resources", value=False)
@@ -29,7 +29,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         try:
             rows[:] = await session.history(session.client())
             selection.options = {
-                r["run_id"]: (f"{r.get('created_at', '')} · revision {r['revision']} · "
+                r["run_id"]: ((r.get("request_title") or "Saved request") + " · "
+                              + f"{r.get('created_at', '')} · revision {r['revision']} · "
                               f"{r['execution_status']} · {r['run_id']}") for r in rows}
             selection.value = [value for value in selection.value if value in selection.options]
             selection.update()
@@ -196,3 +197,4 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         ui.button("Open selected request", on_click=inspect)
         ui.button("Stop selected work", on_click=stop_selected)
         ui.button("Clean data", on_click=preview_cleanup)
+    ui.timer(0, refresh, once=True)

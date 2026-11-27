@@ -267,7 +267,7 @@
               "properties": {
                 "artifact_id": {
                   "type": "string",
-                  "pattern": "^(result|intake|feedback|sql_revisions|sql_validations|study-list-[1-9]\\d*-[a-f0-9]{64}|export-[a-f0-9-]{36})$"
+                  "pattern": "^(result|intake|feedback|sql_revisions|sql_validations|study-list-[1-9]\\d*-[a-f0-9]{64}|saved-review-[a-f0-9]{64}|export-[a-f0-9-]{36})$"
                 },
                 "sha256": {
                   "type": "string",
@@ -1802,6 +1802,55 @@
               "required": [
                 "revision",
                 "sql_sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "kind",
+            "request_id",
+            "run_id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "case360.desktop/1"
+            },
+            "kind": {
+              "const": "command"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,96}$"
+            },
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,96}$"
+            },
+            "method": {
+              "const": "review_saved_sql"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "artifact_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "package_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "artifact_sha256",
+                "package_sha256"
               ],
               "additionalProperties": false
             }
