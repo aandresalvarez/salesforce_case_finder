@@ -160,13 +160,14 @@ class IntakeSession:
             raise ValueError("The saved attachment has changed.")
         return bytes(data)
 
-    async def prepare(self, action: str) -> dict:
+    async def prepare(self, action: str, *, saved_sql: dict | None = None) -> dict:
         async with self.lock:
             result = await self.client.request(
                 "prepare_intake",
                 {
                     "expected_revision": self.state["revision"],
                     "action": action,
+                    **({"saved_sql": saved_sql} if saved_sql else {}),
                 },
                 run_id=self.run_id,
             )

@@ -241,6 +241,56 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
     asyncio.run(check())
 
 
+def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(render, monkeypatch):
+    from hashlib import sha256
+
+    class RevisionClient(IntakeClient):
+        capabilities = ("rebuild_saved_sql", "local_scope_confirmation")
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.parent = {"artifact_id": "result", "sha256": "a" * 64}
+            self.index = {"artifact_id": "revisions", "sha256": "b" * 64}
+
+        def view(self):
+            return {**super().view(), "confirmed": True, "artifact": self.parent,
+                    "sql_revisions_artifact": self.index}
+
+        async def artifact(self, run_id, reference):
+            if reference == self.index:
+                sql = "SELECT 'source'"
+                record = {"schema": "case360_sql_review_revision/1", "revision": 1,
+                          "sql": sql, "sql_sha256": sha256(sql.encode()).hexdigest(),
+                          "execution_status": "NOT_EXECUTED", "dry_run_status": "NOT_RUN",
+                          "inherited_validation": False, "parent": {
+                              "artifact_sha256": self.parent["sha256"], "package_sha256": "c" * 64}}
+                return {"schema": "case360_sql_review_history/1", "records": [record]}
+            result = await super().artifact(run_id, reference)
+            if reference == self.parent:
+                result.update(packages=[{"package_sha256": "c" * 64}])
+            return result
+
+    client = RevisionClient(analyzed=True)
+    client.state["confirmed"] = {"snapshot_sha256": "f" * 64}
+    client.state["questions"][0].update(answer="Use the admission date.", status="answered")
+    monkeypatch.setattr(flow, "render_result", lambda *args: None)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            press(tree, "Prepare a new draft from V2")
+            await asyncio.sleep(0)
+            await restore()
+            assert "Start SQL author" in tree.button_labels()
+        selections = [p["saved_sql"] for m, p in client.calls if m == "prepare_intake"]
+        assert selections == [{"revision": 1, "sha256": client.index["sha256"]}]
+        assert client.state["questions"][0]["answer"] == "Use the admission date."
+        assert not any(m in {"intake_update", "probe_run", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("verified", [True, False])
 def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, verified):
     class SavedReviewClient(IntakeClient):

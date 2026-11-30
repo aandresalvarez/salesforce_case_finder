@@ -815,6 +815,22 @@ def render(*, run_id: str | None = None) -> None:
             if c.state.get("review_scope_handoff") and view.get("phase") != "PREPARED":
                 ui.button("Build from the saved SQL and study decision",
                           on_click=lambda: launch("build")).props("unelevated no-caps")
+            elif (view.get("sql_revisions_artifact") and c.state.get("confirmed")
+                  and view.get("phase") != "PREPARED"
+                  and "rebuild_saved_sql" in getattr(c.client, "capabilities", ())):
+                from .case360_sql_revisions import verified_revisions
+
+                index = view["sql_revisions_artifact"]
+                records = verified_revisions(
+                    await c.client.artifact(c.run_id, index), result, view["artifact"]
+                )
+                if records:
+                    revision = records[-1]["revision"]
+                    selection = {"revision": revision, "sha256": index["sha256"]}
+                    ui.button(
+                        f"Prepare a new draft from V{revision + 1}",
+                        on_click=lambda: launch("build", confirm_only=True, saved_sql=selection),
+                    ).props("unelevated no-caps")
             recovered = (
                 result.get("execution_status") == "FAILED"
                 and (c.state.get("suggestion_recovery") or c.state.get("scope_recovery"))
@@ -872,7 +888,8 @@ def render(*, run_id: str | None = None) -> None:
         finally:
             busy(False)
 
-    async def launch(action="analyze", *, confirm_only: bool = False) -> None:
+    async def launch(action="analyze", *, confirm_only: bool = False,
+                     saved_sql: dict | None = None) -> None:
         if model["busy"]:
             return
         if not (request.value or "").strip():
@@ -889,7 +906,7 @@ def render(*, run_id: str | None = None) -> None:
             prepared = (
                 await c.client.request("get_run", run_id=c.run_id)
                 if pending and pending.get("phase") == "PREPARED"
-                else await c.prepare(action)
+                else await c.prepare(action, saved_sql=saved_sql)
             )
             model["view"] = prepared
             if confirm_only:

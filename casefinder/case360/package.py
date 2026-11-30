@@ -54,6 +54,20 @@ def verify(root: Path, expected: str | None = None) -> dict:
     return manifest
 
 
+def _retained_history(old: dict) -> Path:
+    """Reuse the tester's managed store and its writer lock across compatible releases."""
+    base = data_root().resolve()
+    shared = base / "runs"
+    value = old.get("runs_root")
+    if not value:
+        return shared
+    candidate = Path(value)
+    legacy = candidate.parent.parent == base / "installations" and candidate.name == "runs"
+    if (candidate == shared or legacy) and candidate.resolve() == candidate:
+        return candidate
+    raise ValueError("The previous release's history location could not be verified.")
+
+
 def context_for(root: Path, manifest: dict) -> Path:
     root = root.resolve(strict=True)
     location = data_root() / "installations" / manifest["release_id"]
@@ -61,13 +75,15 @@ def context_for(root: Path, manifest: dict) -> Path:
     previous = json.loads(context.read_text()) if context.exists() else {}
     if previous.get("engine_root") == str(root / "engine"):
         return context
-    # Carry personal settings to a new release; keep old run roots and evidence intact.
+    runs = _retained_history(previous)
+    # Source snapshots belong to each build. The writer-locked history belongs to the tester.
     if not previous and (data_root() / "active-release.json").is_file():
         active = json.loads((data_root() / "active-release.json").read_text())
         old_release = json.loads((Path(active["root"]) / "release.json").read_text())["release_id"]
         old_context = data_root() / "installations" / old_release / "context.json"
         if old_context.is_file():
             old = json.loads(old_context.read_text())
+            runs = _retained_history(old)
             previous = {
                 key: old[key]
                 for key in (
@@ -86,7 +102,7 @@ def context_for(root: Path, manifest: dict) -> Path:
         "node_executable": str(platforms.node_path(root)),
         "python_executable": str(platforms.python_path(root)),
         "resource_root": str(location / "resources"),
-        "runs_root": str(location / "runs"),
+        "runs_root": str(runs),
         "installation_id": "release-"
         + hashlib.sha256(manifest["release_id"].encode()).hexdigest()[:32],
         "runtime_manifest": str(build),

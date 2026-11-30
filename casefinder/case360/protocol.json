@@ -1618,24 +1618,64 @@
               "const": "prepare_intake"
             },
             "params": {
-              "type": "object",
-              "properties": {
-                "expected_revision": {
-                  "type": "integer",
-                  "minimum": 0
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "expected_revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "action": {
+                      "enum": [
+                        "analyze",
+                        "build"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "expected_revision",
+                    "action"
+                  ],
+                  "additionalProperties": false
                 },
-                "action": {
-                  "enum": [
-                    "analyze",
-                    "build"
-                  ]
+                {
+                  "type": "object",
+                  "properties": {
+                    "expected_revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "action": {
+                      "const": "build"
+                    },
+                    "saved_sql": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "expected_revision",
+                    "action",
+                    "saved_sql"
+                  ],
+                  "additionalProperties": false
                 }
-              },
-              "required": [
-                "expected_revision",
-                "action"
-              ],
-              "additionalProperties": false
+              ]
             }
           },
           "required": [

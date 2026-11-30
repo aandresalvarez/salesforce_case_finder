@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -26,10 +27,12 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     package.activate(one)
     context = package.context_for(one, package.verify(one))
     assert re.fullmatch(r"[A-Za-z0-9_-]{1,96}", json.loads(context.read_text())["installation_id"])
+    # Simulate a pre-candidate release, with the history inside its installation.
+    original = json.loads(context.read_text())
+    original["runs_root"] = str(context.parent / "runs")
     run = context.parent / "runs" / "synthetic-request.json"
     run.parent.mkdir()
     run.write_text("Synthetic saved work")
-    original = json.loads(context.read_text())
     original.update(google_account="tester@example.edu", google_credentials="/synthetic/private",
                     tester_budget_file="/synthetic/budget.sqlite")
     context.write_text(json.dumps(original))
@@ -41,6 +44,7 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     assert json.loads(newer_context.read_text())["resource_root"] != \
         json.loads(context.read_text())["resource_root"]
     assert run.read_text() == "Synthetic saved work"
+    assert Path(json.loads(newer_context.read_text())["runs_root"]) / run.name == run
     assert context.read_bytes() == context_before
     assert json.loads(newer_context.read_text())["google_account"] == "tester@example.edu"
     assert json.loads(newer_context.read_text())["tester_budget_file"] == "/synthetic/budget.sqlite"
