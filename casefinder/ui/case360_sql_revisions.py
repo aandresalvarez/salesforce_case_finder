@@ -124,8 +124,7 @@ def render_revision(record: dict, run_id: str | None = None,
                 with ui.expansion(item["label"]).classes("w-full"):
                     ui.code(item["sql"], language="sql")
         with ui.tab_panel("Offline review"):
-            ui.label("Original static review, recorded before later dry runs. "
-                     "Patient-level equivalence has not been measured.")
+            ui.label("Review recorded when this SQL version was saved.")
             ui.label(record["static_review"]).classes("whitespace-pre-wrap")
         with ui.tab_panel("Provenance"):
             ui.label("SQL SHA256: " + record["sql_sha256"])
@@ -147,7 +146,8 @@ def render_membership_decisions(decisions: list[dict]) -> None:
 
 
 def render_membership_questions(check: dict, submit) -> None:
-    ui.label("Clarify who qualifies").classes("cf-h2")
+    ui.label("Clarify the research output" if check.get("kind") == "output"
+             else "Clarify who qualifies").classes("cf-h2")
     fields = {}
     for question in check["questions"]:
         if question["option"] is not None:
@@ -207,7 +207,7 @@ def render_versions(result: dict, run_id: str, reference: dict,
                 ui.button("Reload saved versions", on_click=load)
                 original()
             return
-        with host:
+        def show_decision() -> None:
             if check["status"] == "pending":
                 async def submit(answers: list[dict]) -> None:
                     await client.request("review_membership",
@@ -220,7 +220,10 @@ def render_versions(result: dict, run_id: str, reference: dict,
                 render_membership_decisions(check["decisions"])
                 if check["status"] == "author_ready":
                     ui.link("Continue with the SQL author", "/case360")
+
+        with host:
             if not records:
+                show_decision()
                 render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
                                   None, 0, load)
                 original()
@@ -234,6 +237,8 @@ def render_versions(result: dict, run_id: str, reference: dict,
             def show() -> None:
                 body.clear()
                 with body:
+                    if selected.value == version:
+                        show_decision()
                     if selected.value == 0:
                         render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
                                           None, version, load)
@@ -259,8 +264,7 @@ def render_saved_review() -> None:
     with ui.row():
         ui.link("Request and saved answers", "/case360")
         ui.link("Request history", "/case360/history")
-    ui.label("This review uses your saved work. If your study materials already answer a "
-             "cohort question, you can see the decision and its source here.")
+    ui.label("This review uses your saved work. You can see study decisions and their sources here.")
     panel = ui.column().classes("w-full")
 
     async def load() -> None:
