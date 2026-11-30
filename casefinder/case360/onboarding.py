@@ -23,6 +23,16 @@ class SetupError(ValueError):
     """A message safe to show without provider diagnostics or credentials."""
 
 
+class SignInRequired(SetupError):
+    """The account provider requires an interactive sign-in."""
+
+
+def _expired(message: str) -> bool:
+    return any(marker in message.lower() for marker in (
+        "reauth", "invalid_grant", "invalid_rapt", "expired or revoked", "no active account"
+    ))
+
+
 _login_process: asyncio.subprocess.Process | None = None
 _login_lock = asyncio.Lock()
 _login_cancelled = False
@@ -143,29 +153,37 @@ async def _capture(root: Path, directory: Path, *arguments: str) -> str:
         env=credential_environment(root, directory),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
     )
     try:
-        raw, _ = await asyncio.wait_for(process.communicate(), 40)
+        raw, diagnostic = await asyncio.wait_for(process.communicate(), 40)
     except BaseException:
         if process.returncode is None:
             process.kill()
             await process.wait()
         raise
     if process.returncode:
-        raise SetupError("Google sign-in needs renewal. Select Sign in with Google and try again.")
+        if _expired(diagnostic.decode(errors="replace")):
+            raise SignInRequired("Reconnect your Google account to continue.")
+        raise SetupError("Could not check Google sign-in. Check your connection and try again.")
     return raw.decode().strip()
 
 
 def _verify_tokens(directory: Path, cli_token: str, expected: str) -> None:
     import google.auth
     import requests
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
 
     credentials, _ = google.auth.load_credentials_from_file(
         str(directory / "application_default_credentials.json"), scopes=_SCOPES
     )
-    credentials.refresh(Request())
+    try:
+        credentials.refresh(Request())
+    except RefreshError as error:
+        if _expired(str(error)):
+            raise SignInRequired("Reconnect your Google account to continue.") from None
+        raise SetupError("Google could not refresh your sign-in. Check your connection.") from None
     for token in (cli_token, credentials.token):
         response = requests.post(
             "https://oauth2.googleapis.com/tokeninfo",
@@ -173,6 +191,8 @@ def _verify_tokens(directory: Path, cli_token: str, expected: str) -> None:
             timeout=15,
             allow_redirects=False,
         )
+        if response.status_code in (400, 401):
+            raise SignInRequired("Reconnect your Google account to continue.")
         if response.status_code != 200:
             raise SetupError("Google could not verify this sign-in. Sign in again.")
         identity = response.json()
@@ -272,6 +292,7 @@ async def sign_in(email: str, context_file: Path) -> None:
             context["google_credentials"] = str(directory)
             context["google_account"] = email
             context.pop("setup_access", None)
+            context.pop("setup_reauth", None)
             preferences.atomic_json(context_file, context)
             # Original Case Finder's client is initialized lazily after first-run setup.
             os.environ.update(credential_environment(root, directory))
@@ -317,8 +338,12 @@ async def check_access(context_file: Path) -> list[dict]:
     if root is None or not settings or not context.get("google_account"):
         raise SetupError("Sign in with your own Google account first.")
     directory = Path(context["google_credentials"])
-    token = await _capture(root, directory, "auth", "print-access-token")
-    await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    try:
+        token = await _capture(root, directory, "auth", "print-access-token")
+        await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    except SignInRequired:
+        _remember_expiry(context_file, context)
+        raise
     checks = await asyncio.to_thread(_access_probes, root, settings, token)
     current = json.loads(context_file.read_text())
     if (
@@ -326,6 +351,7 @@ async def check_access(context_file: Path) -> list[dict]:
         and checks
         and all(c["passed"] for c in checks)
     ):
+        current.pop("setup_reauth", None)
         current["setup_access"] = {
             "binding": _access_binding(context),
             "checked_at": time.time(),
@@ -339,12 +365,29 @@ def _access_binding(context: dict) -> list:
     return [context.get(k) for k in ("google_account", "google_credentials", "source_profile")]
 
 
+def _remember_expiry(context_file: Path, attempted: dict) -> None:
+    current = json.loads(context_file.read_text())
+    binding = _access_binding(current)[:2]
+    if binding == _access_binding(attempted)[:2]:
+        current["setup_reauth"] = binding
+        current.pop("setup_access", None)
+        preferences.atomic_json(context_file, current)
+
+
+def needs_sign_in(context: dict) -> bool:
+    return bool(
+        context.get("google_account")
+        and context.get("setup_reauth") == _access_binding(context)[:2]
+    )
+
+
 def access_ready(context: dict) -> bool:
     proof = context.get("setup_access", {})
     checks = proof.get("checks", [])
     age = time.time() - proof.get("checked_at", 0)
     return bool(
         context.get("google_account")
+        and not needs_sign_in(context)
         and checks
         and all(c["passed"] for c in checks)
         and proof.get("binding") == _access_binding(context)
@@ -362,7 +405,7 @@ def history_ready(context: dict, settings: dict | None) -> bool:
     if not history:
         return True
     email = context.get("google_account")
-    if not email:
+    if not email or needs_sign_in(context):
         return False
     name = _history_name(email, history["snapshot_id"])
     path = Path(context["resource_root"]) / name
@@ -436,6 +479,9 @@ async def prepare_history(context_file: Path) -> None:
         receipt = await _sync_history(
             root, context, recipe, target, settings["bigquery_job_project"]
         )
+    except SignInRequired:
+        _remember_expiry(context_file, context)
+        raise
     except (TimeoutError, OSError) as error:
         raise SetupError(
             "History setup could not finish. Check your network and disk space."

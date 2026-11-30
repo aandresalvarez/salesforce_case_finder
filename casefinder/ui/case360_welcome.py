@@ -196,14 +196,27 @@ def render_welcome() -> None:
                 ui.link("Open saved requests", "/case360/history")
 
         def refresh(update_message: bool = True) -> None:
-            sign.set_text("Change account" if signed else "Sign in with Google")
+            nonlocal signed, ready
+            saved = json.loads(context_file.read_text())
+            expired = onboarding.needs_sign_in(saved)
+            signed = bool(saved.get("google_account")) and not expired
+            state = "Signed in" if signed else "Not signed in"
+            sign_action = "Change account" if signed else "Sign in with Google"
+            if expired:
+                state, sign_action, ready = "Sign-in expired", "Reconnect Google account", False
+                identity.text = "Work account: " + saved["google_account"]
+                if not signing:
+                    sign_status.text = "Select Reconnect Google account to renew your sign-in."
+            sign.set_text(sign_action)
             sign.set_enabled(not busy)
             email.set_enabled(not busy)
             cancel.set_visibility(signing)
             check_button.set_enabled(signed and not busy)
             start.set_enabled(signed and ready and not busy)
-            sign_badge.set_text("Signed in" if signed else "Not signed in")
-            sign_badge.props("color=positive" if signed else "color=grey-7")
+            sign_badge.set_text(state)
+            sign_badge.props(
+                "color=warning" if expired else "color=positive" if signed else "color=grey-7"
+            )
             access_badge.set_text("Ready" if ready else "Not checked")
             access_badge.props("color=positive" if ready else "color=grey-7")
             if update_message:

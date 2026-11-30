@@ -614,3 +614,58 @@ def test_history_bootstrap_gates_new_intake_and_keeps_saved_conversations(
     monkeypatch.setattr(case360_conversation, "active_request", lambda: "run-saved")
     render(main.case360_route)
     assert rendered == [True] and destinations == ["/case360/welcome"]
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_expired_google_grant_has_a_reconnect_action_and_survives_reopen(
+    render, history_setup, monkeypatch, expired
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, _ = history_setup
+    before = json.loads(file.read_text())
+    monkeypatch.setattr(
+        case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", file)
+    )
+    failure = (
+        onboarding.SignInRequired("Reconnect your Google account to continue.")
+        if expired
+        else onboarding.SetupError("Check your connection.")
+    )
+    monkeypatch.setattr(onboarding, "_capture", AsyncMock(side_effect=failure))
+    probes = AsyncMock()
+    monkeypatch.setattr(onboarding, "_access_probes", probes)
+    tree = render(case360_welcome.render_welcome)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Check my access"))
+        await asyncio.sleep(0)
+
+    asyncio.run(check())
+    saved = json.loads(file.read_text())
+    assert onboarding.needs_sign_in(saved) == expired
+    assert saved["google_account"] == before["google_account"]
+    assert saved["authorization_policy"] == before["authorization_policy"]
+    assert "setup_access" not in saved
+    probes.assert_not_called()
+    for screen in (tree, render(case360_welcome.render_welcome)):
+        assert ("Sign-in expired" in screen.text) == expired
+        assert ("Reconnect Google account" in screen.button_labels()) == expired
+        assert next(b for b in screen.buttons() if b.text == "Check my access").enabled == (
+            not expired
+        )
+        assert not next(b for b in screen.buttons() if b.text == "Continue to Case 360").enabled
+
+
+def test_late_failure_cannot_expire_another_login(history_setup):
+    _, file, _ = history_setup
+    attempted = json.loads(file.read_text())
+    current = dict(attempted, google_credentials="/different/sign-in")
+    preferences.atomic_json(file, current)
+    onboarding._remember_expiry(file, attempted)
+    assert json.loads(file.read_text()) == current
+    assert onboarding._expired("Reauthentication failed. Cannot prompt.")
+    assert not onboarding._expired("Could not connect to server")
