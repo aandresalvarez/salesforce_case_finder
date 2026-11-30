@@ -113,7 +113,8 @@ def current_dry_run_status(result: dict) -> str:
 
 def verified_saved_review(record: dict, run_id: str, package: dict, reference: dict) -> str:
     sql_hash = hashlib.sha256(package["package"]["cohort"]["sql"].encode()).hexdigest()
-    if (record.get("schema") != "case360_saved_sql_review/1" or record.get("method") != "local_saved_checks"
+    if (record.get("schema") != "case360_saved_sql_review/1"
+            or record.get("method") != "local_saved_checks"
             or record.get("run_id") != run_id or record.get("sql_sha256") != sql_hash
             or record.get("source_artifact_sha256") != reference["sha256"]
             or record.get("package_sha256") != package["package_sha256"]):
@@ -154,10 +155,12 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             ui.label(f"SQL version {package['version']} · {len(rows)} requirements. "
                      f"{tested} passed their saved study checks, {failed} failed a check "
                      f"and {len(rows)-tested-failed} need more evidence.")
-            if record["study_list"] and record["cohort_register"]["parameters"] and record["cohort_register"]["valid"]:
+            register = record["cohort_register"]
+            if record["study_list"] and register["parameters"] and register["valid"]:
                 ui.label("The attached study list is registered for this SQL.")
             if record["prior_reviews_for_package"] == 0:
-                ui.label("These findings come from local checks. The independent model review is pending.")
+                ui.label("These findings come from local checks. "
+                         "The independent model review is pending.")
             if discovery := record.get("reviewer_discovery"):
                 ui.label(f"Recovered {discovery['observations']} observations from "
                          f"{discovery['completed_rounds']} rounds of reviewer searches.")
@@ -179,7 +182,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
                     if row["failed_checks"]:
                         ui.label("Failed checks: " + ", ".join(row["failed_checks"]))
                 ui.button("Download saved review", on_click=lambda: ui.download(
-                    json.dumps(record, indent=2).encode(), "saved-sql-review.json", media_type="application/json"))
+                    json.dumps(record, indent=2).encode(), "saved-sql-review.json",
+                    media_type="application/json"))
 
     ui.timer(0, load, once=True)
 
@@ -195,7 +199,8 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
     ui.label("Experimental draft for human review. Compilation is not approval.")
     if result.get("stop_reason"):
         ui.label("Stopped: " + str(result["stop_reason"]))
-    if run_id and reference and result.get("packages") and result["execution_status"] in {"FAILED", "INTERRUPTED"}:
+    if (run_id and reference and result.get("packages")
+            and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
         render_saved_sql_review(result, run_id, reference)
     if result.get("mode", "synthetic").startswith("synthetic"):
         ui.label("Synthetic evidence and responses.")

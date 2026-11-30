@@ -267,6 +267,7 @@ def test_a_ui_that_cannot_import_is_a_line_in_check_not_a_traceback(tmp_path):
 
 def test_an_unsupported_python_is_refused_before_the_ui_is_imported(monkeypatch, capsys):
     """What `casefinder` prints on 3.14 instead of a traceback out of `vbuild`."""
+    monkeypatch.setattr(config, "VERSION", "2.2.2")
     ran = []
     monkeypatch.setattr(config, "python_supported", lambda version=None: False)
     monkeypatch.setattr(update, "running_from_checkout", lambda: False)
@@ -305,6 +306,7 @@ def test_requires_python_says_what_config_says():
 
 
 def test_the_python_check_fails_outside_the_range_and_names_the_fix(monkeypatch):
+    monkeypatch.setattr(config, "VERSION", "2.2.2")
     monkeypatch.setattr(config, "python_supported", lambda version=None: False)
     newest = config.python_label(config.PYTHON_NEWEST)
 

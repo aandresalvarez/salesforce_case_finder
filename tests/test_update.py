@@ -445,6 +445,7 @@ def test_on_windows_the_printed_line_keeps_the_ask_extra(monkeypatch, installed,
 
 def test_on_windows_a_stranded_copy_is_shown_the_line_for_its_own_version(monkeypatch, installed):
     """No `--update` hop and no network: it is its own version it reinstalls."""
+    monkeypatch.setattr(config, "VERSION", "2.2.2")
     monkeypatch.setattr(update, "can_replace_itself", lambda: False)
     monkeypatch.setattr(config, "python_supported", lambda version=None: False)
 
@@ -456,11 +457,24 @@ def test_on_windows_a_stranded_copy_is_shown_the_line_for_its_own_version(monkey
     assert f"--python {config.python_label(config.PYTHON_NEWEST)}" in text
 
 
+def test_private_candidate_recovery_uses_the_supplied_installer(monkeypatch, installed):
+    monkeypatch.setattr(config, "VERSION", "4.0.0rc1")
+    monkeypatch.setattr(config, "python_supported", lambda version=None: False)
+    status, _, remedy = selfcheck.check_python()
+    assert status == selfcheck.FAILED
+    assert "private pilot installer" in " ".join(remedy)
+    assert "https://" not in " ".join(remedy)
+
+
 def test_the_wheel_url_a_copy_builds_for_itself_is_the_one_the_readme_gives():
     """`release.sh` refuses to publish while the README names another version,
     so the README's URL is the one that exists — and this is the one printed."""
     readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
-    assert update.wheel_url(config.VERSION) in readme
+    if update.Version(config.VERSION).is_prerelease:
+        assert f"casefinder-{config.VERSION}-py3-none-any.whl" in readme
+        assert update.wheel_url("2.2.2") in readme
+    else:
+        assert update.wheel_url(config.VERSION) in readme
 
 
 def test_the_extra_is_read_off_the_environment(monkeypatch):

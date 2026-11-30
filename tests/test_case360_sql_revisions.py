@@ -94,9 +94,13 @@ def test_ui_rejects_forged_or_incomplete_passing_check(change):
 
 @pytest.mark.parametrize(("kind", "heading"), [("cohort", "Clarify who qualifies"),
                                                 ("output", "Clarify the research output")])
-def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(render, monkeypatch, kind, heading):
+def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(
+    render, monkeypatch, kind, heading
+):
     import asyncio
+
     from nicegui import core
+
     from casefinder.ui.case360_sql_revisions import render_membership_questions
 
     submitted = []
@@ -104,7 +108,8 @@ def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(re
     async def submit(answers):
         submitted.append(answers)
 
-    check = {"kind": kind, "questions": [{"id": "boundary", "question": "Count a visit on the end date?",
+    check = {"kind": kind, "questions": [{"id": "boundary",
+                            "question": "Count a visit on the end date?",
                             "example": "A participant visits on the last day.",
                             "options": ["Include the last day.", "Exclude the last day."],
                             "option": None, "conflict": False}]}

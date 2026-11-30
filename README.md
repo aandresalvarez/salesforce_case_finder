@@ -115,6 +115,10 @@ If someone handed you the `.whl` file directly instead, point at the file:
 cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any.whl"
 ```
 
+The private pilot installer includes the candidate wheel
+`casefinder-2.2.3rc1-py3-none-any.whl`. Use the installer supplied with the pilot
+for that version. The public download above remains version 2.2.2.
+
 **Step 3 — connect to the VPN, check the machine, then start it.** Case Finder
 needs the VPN to reach BigQuery, so connect first, then:
 
