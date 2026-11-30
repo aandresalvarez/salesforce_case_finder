@@ -316,7 +316,9 @@ def render(*, run_id: str | None = None) -> None:
                 from .case360_result import current_dry_run_status
 
                 compiled = current_dry_run_status(result) == "Passed for this SQL and all outputs"
-                if result["execution_status"] != "COMPLETED":
+                if view.get("sql_revisions_artifact"):
+                    status.text = "Review the checks for your selected SQL version below."
+                elif result["execution_status"] != "COMPLETED":
                     status.text = "Analysis stopped. Your request and saved work are preserved."
                 elif result.get("packages") and compiled:
                     status.text = "SQL passed compilation and is ready for your review."

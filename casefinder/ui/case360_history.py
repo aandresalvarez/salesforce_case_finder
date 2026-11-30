@@ -56,7 +56,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             view = await c.request("get_run", run_id=run_id)
             result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
             with panel:
-                ui.label(f"Execution: {view['execution_status']} · Quality: HOLD")
+                if not view.get("sql_revisions_artifact"):
+                    ui.label(f"Execution: {view['execution_status']}")
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
                 if result and view.get("conversation"):
@@ -108,7 +109,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 status.text = "Resuming: " + view["phase"]
                 await asyncio.sleep(0.25)
                 view = await c.request("get_run", run_id=run_id)
-            status.text = "Execution: " + view["execution_status"] + " · Quality: HOLD"
+            status.text = "Execution: " + view["execution_status"]
             await refresh()
         except ERRORS as error:
             status.text = str(error)

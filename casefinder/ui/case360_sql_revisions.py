@@ -8,6 +8,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
+from .case360_pilot_review import load_review, pilot_hold_closed, review_reference
 from .case360_study_lists import render_study_list
 
 
@@ -63,13 +64,27 @@ def matching_validation(record: dict, history: dict | None) -> dict | None:
 
 
 def render_revision(record: dict, run_id: str | None = None,
-                    validation_history: dict | None = None) -> None:
+                    validation_history: dict | None = None, *, review: dict | None = None,
+                    active_list: str | None = None, review_error: str | None = None) -> None:
     ui.label(record["label"]).classes("cf-h2")
     history = {"value": validation_history}
 
     @ui.refreshable
     def checks() -> None:
         value = matching_validation(record, history["value"])
+        if review:
+            closed = pilot_hold_closed(review, value, active_list)
+            passed = sum(r["status"] == "verified" and not r["blocks"]
+                         for r in review["requirements"])
+            ui.label("Pilot review hold closed" if closed else "Pilot review hold open").classes(
+                "cf-h2")
+            ui.label(f"{passed} of {len(review['requirements'])} requirements verified "
+                     f"by {review['reviewer']}.")
+            if review.get("study_list_sha256") != active_list:
+                ui.label("This review applies to a different study list.")
+        elif review_error:
+            ui.label("Pilot review hold open").classes("cf-h2")
+            ui.label(review_error)
         status = "Dry run passed" if value and value["status"] == "PASS" else (
             "Dry run needs attention" if value else "No dry run yet")
         ui.label("Saved draft · SQL not executed · " + status).classes(
@@ -80,6 +95,10 @@ def render_revision(record: dict, run_id: str | None = None,
                 detail = (f"Estimated scan: {int(item['estimated_bytes']) / 1e9:.2f} GB"
                           if item.get("estimated_bytes") is not None else "")
                 ui.label(f"{item['label']}: {item['status']} {detail}")
+                origin = item.get("reused_from")
+                if origin:
+                    ui.label(f"Matching SQL checked on {origin['checked_at'][:10]} "
+                             f"for V{origin['revision'] + 1}.").classes("c360-detail-note")
                 if item.get("error"):
                     ui.label(item["error"]).classes("text-red-800")
         ui.label("A dry run checks compilation and estimates data scanned. "
@@ -113,6 +132,8 @@ def render_revision(record: dict, run_id: str | None = None,
     with ui.tabs().classes("w-full") as tabs:
         ui.tab("SQL")
         ui.tab("Offline review")
+        if review:
+            ui.tab("Independent review")
         ui.tab("Provenance")
     with ui.tab_panels(tabs, value="SQL").classes("w-full"):
         with ui.tab_panel("SQL"):
@@ -126,14 +147,32 @@ def render_revision(record: dict, run_id: str | None = None,
         with ui.tab_panel("Offline review"):
             ui.label("Review recorded when this SQL version was saved.")
             ui.label(record["static_review"]).classes("whitespace-pre-wrap")
+        if review:
+            with ui.tab_panel("Independent review"):
+                for row in review["requirements"]:
+                    with ui.expansion(f"{row['id']} · {row['topic']}").classes("w-full"):
+                        ui.label(row["status"].replace("_", " ").capitalize())
+                        ui.label(row["finding"])
+                        if row.get("remaining"):
+                            ui.label(row["remaining"])
+                async def download_review():
+                    source = await session.client().artifact(run_id, review["source"])
+                    ui.download.content(json.dumps(source, indent=2, ensure_ascii=False),
+                                        "independent-requirement-review.json")
+                ui.button("Download independent review", on_click=download_review).props("flat")
         with ui.tab_panel("Provenance"):
             ui.label("SQL SHA256: " + record["sql_sha256"])
             ui.code(json.dumps({"parent": record["parent"], "source": record["provenance"]},
                                indent=2), language="json")
-    ui.button("Download version and provenance", on_click=lambda: ui.download.content(
-        json.dumps({"revision": record,
-                    "validation": matching_validation(record, history["value"])},
-                   indent=2), "sql-review-revision.json")).props("flat")
+    def download_version():
+        check = matching_validation(record, history["value"])
+        package = {"revision": record, "validation": check}
+        if review:
+            package["independent_review"] = review
+            package["effective_pilot_status"] = (
+                "HOLD_CLOSED" if pilot_hold_closed(review, check, active_list) else "HOLD")
+        ui.download.content(json.dumps(package, indent=2), "sql-review-revision.json")
+    ui.button("Download version and provenance", on_click=download_version).props("flat")
 
 
 def render_membership_decisions(decisions: list[dict]) -> None:
@@ -142,7 +181,8 @@ def render_membership_decisions(decisions: list[dict]) -> None:
         if decision["basis"] == "app_answer":
             ui.label("Saved from the answer in this review.").classes("c360-detail-note")
         for ref in decision.get("citations", []):
-            ui.label(f'{ref.get("name") or ref["source_id"]} · {ref["locator"]} — {ref["quote"]}').classes("c360-detail-note")
+            ui.label(f'{ref.get("name") or ref["source_id"]} · {ref["locator"]} — '
+                     f'{ref["quote"]}').classes("c360-detail-note")
 
 
 def render_membership_questions(check: dict, submit) -> None:
@@ -189,15 +229,26 @@ def render_versions(result: dict, run_id: str, reference: dict,
                        if ref else [])
             checks_ref = view.get("sql_validations_artifact")
             validations = (await client.artifact(run_id, checks_ref)) if checks_ref else None
+            reviews = {}
+            review_errors = {}
+            for record in records:
+                linked = review_reference(record, validations)
+                if linked:
+                    try:
+                        reviews[record["revision"]] = await load_review(
+                            client, record, linked, result["contract"]["requirements"])
+                    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+                        review_errors[record["revision"]] = str(error)
             version = records[-1]["revision"] if records else 0
             params = {"revision": version, "artifact_sha256": reference["sha256"],
                       "token": None, "answers": []}
             check = {"status": "none"}
-            if result.get("packages") and "review_membership" in getattr(client, "capabilities", ()):
+            if (result.get("packages")
+                    and "review_membership" in getattr(client, "capabilities", ())):
                 check = await client.request("review_membership", params, run_id=run_id)
                 if check["status"] == "documented":
-                    check = await client.request("review_membership", {**params, "token": check["token"]},
-                                                 run_id=run_id)
+                    check = await client.request("review_membership",
+                                                 {**params, "token": check["token"]}, run_id=run_id)
                 if check.get("revision", version) != version:
                     await load()
                     return
@@ -222,10 +273,10 @@ def render_versions(result: dict, run_id: str, reference: dict,
                     ui.link("Continue with the SQL author", "/case360")
 
         with host:
+            last_package = next(reversed(result.get("packages", [])), None)
             if not records:
                 show_decision()
-                render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
-                                  None, 0, load)
+                render_study_list(client, run_id, reference, last_package, None, 0, load)
                 original()
                 return
             options = {0: "V1 · Original analysis and answers"}
@@ -240,7 +291,7 @@ def render_versions(result: dict, run_id: str, reference: dict,
                     if selected.value == version:
                         show_decision()
                     if selected.value == 0:
-                        render_study_list(client, run_id, reference, next(reversed(result.get("packages", [])), None),
+                        render_study_list(client, run_id, reference, last_package,
                                           None, version, load)
                         original()
                     else:
@@ -248,7 +299,10 @@ def render_versions(result: dict, run_id: str, reference: dict,
                         parent = next(p for p in result["packages"]
                                       if p["package_sha256"] == record["parent"]["package_sha256"])
                         render_study_list(client, run_id, reference, parent, record, version, load)
-                        render_revision(record, run_id, validations)
+                        review, active_list = reviews.get(record["revision"], (None, None))
+                        render_revision(record, run_id, validations, review=review,
+                                        active_list=active_list,
+                                        review_error=review_errors.get(record["revision"]))
             selected.on_value_change(show)
             show()
     with host:
@@ -264,7 +318,8 @@ def render_saved_review() -> None:
     with ui.row():
         ui.link("Request and saved answers", "/case360")
         ui.link("Request history", "/case360/history")
-    ui.label("This review uses your saved work. You can see study decisions and their sources here.")
+    ui.label("This review uses your saved work. You can see study decisions and their sources "
+             "here.")
     panel = ui.column().classes("w-full")
 
     async def load() -> None:
