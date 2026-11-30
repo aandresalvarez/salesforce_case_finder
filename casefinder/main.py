@@ -18,6 +18,7 @@ process, which would open a second window and a second BigQuery client.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import socket
 import sys
@@ -164,8 +165,22 @@ def case360_route() -> None:
         with layout("case360"):
             render_launch()
         return
+    from .case360 import onboarding
     from .ui import case360_page
     from .ui.shell import layout
+
+    settings = onboarding.pilot()
+    if (settings or {}).get("development_history"):
+        from .case360.runtime import discover
+        from .ui.case360_conversation import active_request
+
+        context_file = discover().context_file
+        if not context_file or (
+            not onboarding.history_ready(json.loads(context_file.read_text()), settings)
+            and not active_request()
+        ):
+            ui.navigate.to("/case360/welcome")
+            return
 
     # This local demo must work before a BigQuery account is configured.
     with layout("case360"):

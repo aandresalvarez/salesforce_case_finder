@@ -7,6 +7,7 @@ used here. The browser owns password/MFA entry; the app never collects them.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -47,6 +48,18 @@ def pilot(root: Path | None = None) -> dict | None:
         or not re.fullmatch(r"[a-f0-9]{64}", value.get("route_sha256", ""))
     ):
         raise SetupError("The private pilot resources are incompatible. Reinstall this beta.")
+    if "development_history" in value:
+        history = value["development_history"]
+        if (
+            not isinstance(history, dict)
+            or set(history) != {"snapshot_id", "sha256"}
+            or not all(
+                isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in history.values()
+            )
+        ):
+            raise SetupError(
+                "The development history package is incompatible. Reinstall this beta."
+            )
     return value
 
 
@@ -249,6 +262,11 @@ async def sign_in(email: str, context_file: Path) -> None:
             # The old account/context remains selected until both new credentials match.
             context = json.loads(context_file.read_text())
             old = context.get("authorization_policy", {})
+            if context.get("google_account") != email and (pilot(root) or {}).get(
+                "development_history"
+            ):
+                for key in ("precedent_snapshot", "historical_condition", "history_setup"):
+                    context.pop(key, None)
             if old.get("expected_principal", "").lower() != email.lower():
                 context["authorization_policy"] = {"live_enabled": False, "max_paid_usd": 0}
             context["google_credentials"] = str(directory)
@@ -334,12 +352,120 @@ def access_ready(context: dict) -> bool:
     )
 
 
+def _history_name(email: str, snapshot: str) -> str:
+    key = hashlib.sha256((email.lower() + "\0" + snapshot).encode()).hexdigest()
+    return "history/" + key[:40] + ".sqlite"
+
+
+def history_ready(context: dict, settings: dict | None) -> bool:
+    history = (settings or {}).get("development_history")
+    if not history:
+        return True
+    email = context.get("google_account")
+    if not email:
+        return False
+    name = _history_name(email, history["snapshot_id"])
+    path = Path(context["resource_root"]) / name
+    return bool(
+        context.get("history_setup") == {"account": email, "snapshot_id": history["snapshot_id"]}
+        and context.get("historical_condition") == "history_enriched"
+        and context.get("cohort_ontology_mode") == "guided_v2"
+        and context.get("precedent_snapshot") == name
+        and path.is_file()
+        and path == path.resolve()
+    )
+
+
+async def _sync_history(
+    root: Path, context: dict, recipe: Path, target: Path, project: str
+) -> dict:
+    directory = Path(context["google_credentials"])
+    token = await _capture(root, directory, "auth", "print-access-token")
+    await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    command = root / "engine/desktop_bridge/history_release.py"
+    process = await asyncio.create_subprocess_exec(
+        str(platforms.python_path(root)),
+        "-E",
+        "-s",
+        "-B",
+        str(command),
+        str(recipe),
+        str(target),
+        env=credential_environment(root, directory),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        message = json.dumps({"token": token, "project": project}).encode()
+        raw, _ = await asyncio.wait_for(process.communicate(message), 240)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
+    if process.returncode == 3:
+        raise SetupError("Your account needs read access to the Case 360 development history.")
+    if process.returncode == 4:
+        raise SetupError(
+            "The documents differ from this pilot. Check your history access or update the beta."
+        )
+    if process.returncode:
+        raise SetupError("Could not prepare development history. Check your connection.")
+    return json.loads(raw)
+
+
+async def prepare_history(context_file: Path) -> None:
+    root = bundle_root()
+    settings = pilot(root)
+    history = (settings or {}).get("development_history")
+    if not history:
+        return
+    context = json.loads(context_file.read_text())
+    if not access_ready(context):
+        raise SetupError("Select Check my access to prepare development history.")
+    recipe = root / "pilot-resources/development-history.json"
+    if hashlib.sha256(recipe.read_bytes()).hexdigest() != history["sha256"]:
+        raise SetupError("The development history package has changed. Reinstall this beta.")
+    email = context["google_account"]
+    name = _history_name(email, history["snapshot_id"])
+    target = Path(context["resource_root"]) / name
+    if not target.is_absolute() or target != target.resolve():
+        raise SetupError("History storage must be a private directory without links.")
+    try:
+        receipt = await _sync_history(
+            root, context, recipe, target, settings["bigquery_job_project"]
+        )
+    except (TimeoutError, OSError) as error:
+        raise SetupError(
+            "History setup could not finish. Check your network and disk space."
+        ) from error
+    current = json.loads(context_file.read_text())
+    if not access_ready(current) or _access_binding(current) != _access_binding(context):
+        raise SetupError("Your sign-in or sources changed. Check access for the current account.")
+    if (
+        receipt.get("snapshot_id") != history["snapshot_id"]
+        or not target.is_file()
+        or target.resolve() != target
+    ):
+        raise SetupError("The development history version could not be verified.")
+    current.update(
+        history_setup={"account": email, "snapshot_id": history["snapshot_id"]},
+        precedent_snapshot=name,
+        historical_condition="history_enriched",
+        cohort_ontology_mode="guided_v2",
+    )
+    preferences.atomic_json(context_file, current)
+
+
 def complete_setup(context_file: Path) -> None:
     from . import budgets
 
     context = json.loads(context_file.read_text())
     if not access_ready(context):
         raise SetupError("Select Check my access to finish setup.")
+    if not history_ready(context, pilot()):
+        raise SetupError("Prepare development history with your work account to finish setup.")
     cap = context.get("authorization_policy", {}).get("max_paid_usd", 0)
     settings = budgets.ensure(context["google_account"], cap or budgets.DEFAULT_REQUEST)
     save_budget(context_file, settings["request_usd"])

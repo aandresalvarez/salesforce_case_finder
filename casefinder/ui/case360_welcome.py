@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from nicegui import ui
 
@@ -170,6 +171,9 @@ def render_welcome() -> None:
                 refresh()
                 try:
                     await session.prepare_reconfigure()
+                    if (onboarding.pilot() or {}).get("development_history"):
+                        continue_status.text = "Preparing study documents with your work account…"
+                        await onboarding.prepare_history(context_file)
                     onboarding.complete_setup(context_file)
                     ui.navigate.to("/case360")
                 except (ValueError, RuntimeError, OSError) as error:
@@ -185,7 +189,11 @@ def render_welcome() -> None:
                 "Pilot budget is already configured. You can change limits in Beta settings. "
                 "Continuing does not start a paid request."
             )
+            if (onboarding.pilot() or {}).get("development_history"):
+                muted("Continue downloads the permitted development documents from BigQuery.")
             ui.link("Beta settings", "/case360/settings")
+            if any(Path(context["runs_root"]).glob("run-*")):
+                ui.link("Open saved requests", "/case360/history")
 
         def refresh(update_message: bool = True) -> None:
             sign.set_text("Change account" if signed else "Sign in with Google")

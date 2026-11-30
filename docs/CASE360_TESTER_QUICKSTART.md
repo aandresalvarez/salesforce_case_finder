@@ -14,7 +14,7 @@ This installs a separate beta. Your existing Case Finder installation is unchang
 
 1. In **Set up your beta**, enter **Your work email** and select **Sign in with Google**. Complete Google/Stanford sign-in and MFA in your browser, then return to the app. Never paste passwords or sign-in codes into a request.
 2. Select **Check my access**. The app checks your identity, dataset metadata, BigQuery dry-run permission and model-project permissions. It makes no paid model call and executes no data query. If a check fails, first confirm your VPN connection. Signing in cannot grant missing organizational permissions; the pilot owner must arrange these for your account before testing.
-3. When the two steps show **Signed in** and **Ready**, select **Continue to Case 360**. No budget entry is needed and continuing does not start a paid request.
+3. When you see **Signed in** and **Ready**, select **Continue to Case 360**. If this pilot includes development history, the app retrieves the approved documents from BigQuery using your account. You can open **History and clean data** to review saved requests.
 
 Each tester starts with **$500 USD total on their Mac** and **$50 USD per request**. Change these in **Beta settings → Pilot budget**, where usage and remaining funds are shown. The total is cumulative; it does not reset monthly, when clearing history, or when updating the beta. Uncertain calls retain their reservation until accounting can settle them. Setting the request limit to zero pauses live analysis.
 
@@ -32,6 +32,6 @@ Describe a study, attach its scoping document, and use **Add meeting notes** for
 - Interrupted work: open **History and clean data** and reopen the saved request. Do not create a duplicate merely to reconnect.
 - Missing permissions: share only the failed resource names shown in **Check my access** with the pilot owner. Do not send credential files or tokens.
 - macOS blocks the downloaded installer: follow your organization's software policy and [Apple's instructions for opening a trusted downloaded app](https://support.apple.com/en-us/102445). The pilot does not require disabling Gatekeeper or other security controls.
-- An existing Case 360 beta is detected: this new-tester installer leaves it unchanged. Use the beta update process so its saved requests remain attached to the correct runtime.
+- To update an existing pilot, close its window and run the installer for the new version. Reopen **History and clean data** to find your saved requests.
 
 Requests, answers and credentials stay in your macOS user's private application data. **History and clean data** removes only the work you select; it is not a Google sign-out action. Windows and Intel Mac delivery are not included in this installer.

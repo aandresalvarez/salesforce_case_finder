@@ -475,3 +475,142 @@ def test_welcome_continue_navigates_only_after_checks(render, install, monkeypat
         assert destinations == ["/case360"]
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def history_setup(install):
+    import hashlib
+    import time
+
+    root, file = install
+    onboarding.provision(root, file)
+    settings_file = root / "pilot-resources/bootstrap.json"
+    settings = json.loads(settings_file.read_text())
+    recipe = root / "pilot-resources/development-history.json"
+    recipe.write_text(
+        "{}"
+    )  # The engine validates the digest and materializes rows in its own tests.
+    settings.update(
+        bigquery_job_project="som-rit-phi-starr-trek",
+        development_history={
+            "sha256": hashlib.sha256(recipe.read_bytes()).hexdigest(),
+            "snapshot_id": "f" * 64,
+        },
+    )
+    settings_file.write_text(json.dumps(settings))
+    context = json.loads(file.read_text())
+    context.update(
+        google_account="synthetic@example.edu", google_credentials=str(file.parent / "own")
+    )
+    context["setup_access"] = {
+        "binding": onboarding._access_binding(context),
+        "checked_at": time.time(),
+        "checks": [{"name": "test", "passed": True, "detail": "Ready"}],
+    }
+    preferences.atomic_json(file, context)
+    return root, file, settings
+
+
+def test_private_setup_binds_current_account_index_visible_to_new_requests(
+    render, history_setup, monkeypatch
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, settings = history_setup
+    destinations = []
+    monkeypatch.setattr(
+        case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", file)
+    )
+    monkeypatch.setattr(session, "prepare_reconfigure", AsyncMock())
+    monkeypatch.setattr(case360_welcome.ui.navigate, "to", destinations.append)
+    calls = []
+
+    async def fetch(_, current, recipe, target, project):
+        calls.append((current["google_account"], target))
+        assert (
+            recipe.parent == root / "pilot-resources"
+            and project == settings["bigquery_job_project"]
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"synthetic test result")
+        return {"snapshot_id": settings["development_history"]["snapshot_id"]}
+
+    monkeypatch.setattr(onboarding, "_sync_history", fetch)
+    assert not onboarding.history_ready(json.loads(file.read_text()), settings)
+    with pytest.raises(onboarding.SetupError, match="history"):
+        onboarding.complete_setup(file)
+    tree = render(case360_welcome.render_welcome)
+    assert "permitted development documents" in tree.text
+
+    async def use():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Continue to Case 360"))
+        await asyncio.sleep(0)
+        assert destinations == ["/case360"]
+
+    asyncio.run(use())
+    saved = json.loads(file.read_text())
+    assert calls[0][0] == saved["google_account"]
+    assert (
+        saved["cohort_ontology_mode"] == "guided_v2"
+        and saved["historical_condition"] == "history_enriched"
+    )
+    assert onboarding.history_ready(saved, settings)
+    onboarding.provision(root, file)
+    assert json.loads(file.read_text()) == saved
+    assert not onboarding.history_ready(dict(saved, google_account="another@example.edu"), settings)
+
+
+@pytest.mark.parametrize(
+    "failure", ["denied", "wrong_release", "account_changed", "tampered_recipe"]
+)
+def test_failed_history_sync_cannot_enable_fallback_or_change_saved_work(
+    history_setup, monkeypatch, failure
+):
+    root, file, settings = history_setup
+    before = json.loads(file.read_text())
+    sentinel = file.parent / "saved-request.json"
+    sentinel.write_text('{"answers":[1,2]}')
+    if failure == "tampered_recipe":
+        (root / "pilot-resources/development-history.json").write_text("changed")
+
+    async def fetch(_, current, recipe, target, project):
+        assert failure != "tampered_recipe"
+        if failure == "denied":
+            raise onboarding.SetupError("Account needs read access")
+        if failure == "account_changed":
+            preferences.atomic_json(file, dict(current, google_account="other@example.edu"))
+        return {"snapshot_id": "0" * 64}
+
+    monkeypatch.setattr(onboarding, "_sync_history", fetch)
+    with pytest.raises(onboarding.SetupError):
+        asyncio.run(onboarding.prepare_history(file))
+    after = json.loads(file.read_text())
+    assert not onboarding.history_ready(after, settings)
+    assert after == (
+        dict(before, google_account="other@example.edu") if failure == "account_changed" else before
+    )
+    assert sentinel.read_text() == '{"answers":[1,2]}'
+
+
+def test_history_bootstrap_gates_new_intake_and_keeps_saved_conversations(
+    render, history_setup, monkeypatch
+):
+    from casefinder import main
+    from casefinder.case360 import runtime
+    from casefinder.ui import case360_conversation, case360_page
+
+    root, file, _ = history_setup
+    monkeypatch.setattr(main.config, "CASE360_ENABLED", True)
+    monkeypatch.setattr(runtime, "discover", lambda: Runtime(root / "engine", root, "node", file))
+    destinations, rendered = [], []
+    monkeypatch.setattr(main.ui.navigate, "to", destinations.append)
+    monkeypatch.setattr(case360_page, "render", lambda: rendered.append(True))
+    monkeypatch.setattr(case360_conversation, "active_request", lambda: None)
+    render(main.case360_route)
+    assert destinations == ["/case360/welcome"] and not rendered
+    monkeypatch.setattr(case360_conversation, "active_request", lambda: "run-saved")
+    render(main.case360_route)
+    assert rendered == [True] and destinations == ["/case360/welcome"]

@@ -116,7 +116,7 @@ cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any
 ```
 
 The private pilot installer includes the candidate wheel
-`casefinder-2.2.3rc1-py3-none-any.whl`. Use the installer supplied with the pilot
+`casefinder-2.2.3rc2-py3-none-any.whl`. Use the installer supplied with the pilot
 for that version. The public download above remains version 2.2.2.
 
 **Step 3 — connect to the VPN, check the machine, then start it.** Case Finder
