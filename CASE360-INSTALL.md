@@ -6,19 +6,26 @@ opens the installed beta directly from the sidebar beside Search, Lists and SQL.
 to the front and keeps its current session. Installing this wheel does not authorize model calls or replace
 Case Finder's configuration.
 
-The pilot owner gives each tester the Case Finder wheel and one private ZIP for
-their operating system and processor. If Case Finder is already installed with
-the beta entry, open **Settings → Manage beta installation** and choose the
-ZIP as received. On a new computer with uv installed, open Terminal or
-PowerShell in the folder containing the wheel and install the supplied version:
+The pilot owner supplies a Case Finder wheel and the private ZIP for your
+computer. Save your work and quit Case Finder and the beta window. Install the
+wheel first, including when updating an existing installation. In Terminal or
+PowerShell, open the folder containing the wheel and run these commands.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```text
-uv tool install --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
-casefinder
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
+casefinder --version
 ```
 
-From Settings, choose **Install from private ZIP**. For a later release choose
-**Update from private ZIP**. Open **Case 360 Beta** in the sidebar.
+Verify the displayed version is `2.2.3rc5`, then run `casefinder`. Under
+**Settings → Manage beta installation**, select **Install from private ZIP**
+or **Update from private ZIP** and choose the ZIP as received. Open **Case
+360 Beta** in the sidebar.
+
+Case Finder 2.2.2 can select an empty history folder if it imports the ZIP
+itself. Updating the wheel first preserves the active history. If you already
+used that older importer, **Beta settings → Private packages and rollback →
+Installed version** lets you reactivate the preceding beta and open its history.
 
 Each tester needs the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
 on their own computer and permission to use the pilot's BigQuery datasets and
