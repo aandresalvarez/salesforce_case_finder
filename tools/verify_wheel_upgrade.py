@@ -189,6 +189,18 @@ def main() -> None:
              "assert config.CASE360_AVAILABLE and not config.CASE360_ENABLED; "
              "assert {'/search','/lists','/sql','/case360'} <= {r.path for r in app.routes}; "
              "assert config._resolve_views_path().is_file()"])
+        schema_sha256 = None
+        if not args.published:
+            # Compare to the Git blob, not the working tree, which may use Windows newlines.
+            repository = Path(__file__).resolve().parents[1]
+            blob = subprocess.check_output([
+                "git", "-C", str(repository), "cat-file", "blob",
+                "HEAD:casefinder/case360/protocol.json",
+            ])
+            schema_sha256 = run([str(python), "-c", "from casefinder.case360.client import "
+                                 "SCHEMA_HASH; print(SCHEMA_HASH)"]).stdout.strip()
+            if schema_sha256 != hashlib.sha256(blob).hexdigest():
+                raise ValueError("Installed wheel changed the desktop protocol bytes")
         check_sidebar(python, root, env, marker, args.browser_channel)
         assert before == {name: hashlib.sha256((profile / name).read_bytes()).hexdigest()
                           for name in saved}
@@ -197,7 +209,8 @@ def main() -> None:
             "platform": os.name, "published_updater": args.published,
             "beta_available": True, "legacy_routes_available": True,
             "sidebar_click_launched_companion_once": True, "zip_management_in_settings": True,
-            "preserved_saved_files": len(saved), "clinical_queries": 0}, indent=2) + "\n")
+            "preserved_saved_files": len(saved), "desktop_protocol_sha256": schema_sha256,
+            "clinical_queries": 0}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ on:
     branches: [main, alvaro/case360-intake-sources]
   pull_request:
     paths:
+      - '.gitattributes'
       - 'casefinder/**'
       - 'tests/**'
       - 'tools/verify_wheel_upgrade.py'
