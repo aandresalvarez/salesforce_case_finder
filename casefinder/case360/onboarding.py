@@ -1,8 +1,4 @@
-"""Private pilot setup: included resources and an isolated, user-owned Google login.
-
-No developer credentials, ambient gcloud configuration or paid model calls are
-used here. The browser owns password/MFA entry; the app never collects them.
-"""
+"""Private pilot setup with explicitly verified tester credentials and included resources."""
 
 from __future__ import annotations
 
@@ -16,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import package, platforms, preferences
+from . import package, platforms, preferences, terminal
 
 
 class SetupError(ValueError):
@@ -103,11 +99,14 @@ def provision(root: Path, context_file: Path) -> None:
     preferences.atomic_json(context_file, context)
 
 
-def credential_environment(root: Path, directory: Path) -> dict[str, str]:
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+def credential_environment(
+    root: Path, directory: Path, *, terminal_account: str | None = None
+) -> dict[str, str]:
     if not directory.is_absolute() or directory.resolve() != directory:
         raise SetupError("Google sign-in storage must not contain links.")
-    directory.chmod(0o700)
+    if terminal_account is None:
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        directory.chmod(0o700)
     names = ("HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE",
              "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
              "LOCALAPPDATA", "APPDATA", "TEMP", "TMP")
@@ -118,6 +117,7 @@ def credential_environment(root: Path, directory: Path) -> dict[str, str]:
             if os.name == "nt" else [str(root / "google-cloud-sdk/bin"),
                                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
         "CLOUDSDK_CONFIG": str(directory),
+        **({"CLOUDSDK_CORE_ACCOUNT": terminal_account} if terminal_account else {}),
         "GOOGLE_APPLICATION_CREDENTIALS": str(directory / "application_default_credentials.json"),
         "CLOUDSDK_PYTHON": str(platforms.python_path(root)),
         "CLOUDSDK_PYTHON_SITEPACKAGES": "0",
@@ -131,7 +131,17 @@ def credential_environment(root: Path, directory: Path) -> dict[str, str]:
 
 def runtime_environment(context: dict, root: Path) -> dict[str, str]:
     directory = context.get("google_credentials")
-    return credential_environment(root, Path(directory)) if directory else {}
+    return credential_environment(
+        root, Path(directory), terminal_account=_terminal_account(context)
+    ) if directory else {}
+
+
+def _terminal_account(context: dict) -> str | None:
+    if context.get("google_login_source") == "terminal":
+        if not context.get("google_account"):
+            raise SetupError("Connect your terminal account to continue.")
+        return context["google_account"]
+    return None
 
 
 async def cancel_login() -> None:
@@ -146,11 +156,13 @@ async def cancel_login() -> None:
             await _login_process.wait()
 
 
-async def _capture(root: Path, directory: Path, *arguments: str) -> str:
+async def _capture(
+    root: Path, directory: Path, *arguments: str, terminal_account: str | None = None
+) -> str:
     process = await asyncio.create_subprocess_exec(
         *platforms.google_command(root),
         *arguments,
-        env=credential_environment(root, directory),
+        env=credential_environment(root, directory, terminal_account=terminal_account),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -235,6 +247,70 @@ async def _saved_sign_in(root: Path, email: str) -> Path | None:
     return None
 
 
+async def _select_account(
+    root: Path, context_file: Path, email: str, directory: Path, *, from_terminal: bool
+) -> None:
+    from .. import bq, cache
+    from . import session
+
+    await session.prepare_reconfigure()
+    if _login_cancelled:
+        raise SetupError("Sign-in was cancelled. Your previous account is unchanged.")
+    context = json.loads(context_file.read_text())
+    old = context.get("authorization_policy", {})
+    if context.get("google_account") != email and (pilot(root) or {}).get("development_history"):
+        for key in ("precedent_snapshot", "historical_condition", "history_setup"):
+            context.pop(key, None)
+    if old.get("expected_principal", "").lower() != email:
+        context["authorization_policy"] = {"live_enabled": False, "max_paid_usd": 0}
+    context.update(google_credentials=str(directory), google_account=email)
+    if from_terminal:
+        context["google_login_source"] = "terminal"
+    else:
+        context.pop("google_login_source", None)
+    context.pop("setup_access", None)
+    context.pop("setup_reauth", None)
+    env = runtime_environment(context, root)
+    preferences.atomic_json(context_file, context)
+    if not from_terminal:
+        os.environ.pop("CLOUDSDK_CORE_ACCOUNT", None)
+    os.environ.update(env)
+    with bq._CLIENT_LOCK:
+        if bq._CLIENT is not None:
+            bq._CLIENT.close()
+            bq._CLIENT = None
+    cache.clear_all()
+
+
+async def use_terminal_account(context_file: Path) -> None:
+    """Select the active local user only after both CLI and ADC identities agree."""
+    global _login_cancelled
+    root = bundle_root()
+    if root is None:
+        raise SetupError("Install the private tester package first.")
+    if _login_lock.locked():
+        raise SetupError("An account check is already in progress.")
+    async with _login_lock:
+        _login_cancelled = False
+        try:
+            directory, account = await asyncio.to_thread(terminal.profile, root)
+        except terminal.TerminalError as error:
+            raise SetupError(str(error)) from None
+        if not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+\.[^\s@]+", account):
+            raise SetupError("Select your own work account in gcloud and try again.")
+        try:
+            token = await _capture(root, directory, "auth", "print-access-token",
+                                   terminal_account=account)
+            await asyncio.to_thread(_verify_tokens, directory, token, account)
+        except SignInRequired:
+            raise SignInRequired("Your terminal sign-in expired. Run " + terminal.LOGIN_COMMAND
+                                 + " and try again.") from None
+        except SetupError as error:
+            raise SetupError(str(error) + " In Terminal, run " + terminal.LOGIN_COMMAND
+                             + " with the same account.") from None
+        await _select_account(root, context_file, account, directory, from_terminal=True)
+
+
 async def sign_in(email: str, context_file: Path) -> None:
     global _login_process, _login_cancelled
     email = email.strip().lower()
@@ -274,35 +350,7 @@ async def sign_in(email: str, context_file: Path) -> None:
                     )
                 token = await _capture(root, directory, "auth", "print-access-token")
                 await asyncio.to_thread(_verify_tokens, directory, token, email)
-            from . import session
-
-            await session.prepare_reconfigure()
-            if _login_cancelled:
-                raise SetupError("Sign-in was cancelled. Your previous account is unchanged.")
-            # The old account/context remains selected until both new credentials match.
-            context = json.loads(context_file.read_text())
-            old = context.get("authorization_policy", {})
-            if context.get("google_account") != email and (pilot(root) or {}).get(
-                "development_history"
-            ):
-                for key in ("precedent_snapshot", "historical_condition", "history_setup"):
-                    context.pop(key, None)
-            if old.get("expected_principal", "").lower() != email.lower():
-                context["authorization_policy"] = {"live_enabled": False, "max_paid_usd": 0}
-            context["google_credentials"] = str(directory)
-            context["google_account"] = email
-            context.pop("setup_access", None)
-            context.pop("setup_reauth", None)
-            preferences.atomic_json(context_file, context)
-            # Original Case Finder's client is initialized lazily after first-run setup.
-            os.environ.update(credential_environment(root, directory))
-            from .. import bq, cache
-
-            with bq._CLIENT_LOCK:
-                if bq._CLIENT is not None:
-                    bq._CLIENT.close()
-                    bq._CLIENT = None
-            cache.clear_all()
+            await _select_account(root, context_file, email, directory, from_terminal=False)
         except TimeoutError:
             await cancel_login()
             raise SetupError(
@@ -339,7 +387,8 @@ async def check_access(context_file: Path) -> list[dict]:
         raise SetupError("Sign in with your own Google account first.")
     directory = Path(context["google_credentials"])
     try:
-        token = await _capture(root, directory, "auth", "print-access-token")
+        token = await _capture(root, directory, "auth", "print-access-token",
+                               terminal_account=_terminal_account(context))
         await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
     except SignInRequired:
         _remember_expiry(context_file, context)
@@ -423,7 +472,8 @@ async def _sync_history(
     root: Path, context: dict, recipe: Path, target: Path, project: str
 ) -> dict:
     directory = Path(context["google_credentials"])
-    token = await _capture(root, directory, "auth", "print-access-token")
+    token = await _capture(root, directory, "auth", "print-access-token",
+                           terminal_account=_terminal_account(context))
     await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
     command = root / "engine/desktop_bridge/history_release.py"
     process = await asyncio.create_subprocess_exec(
@@ -434,7 +484,7 @@ async def _sync_history(
         str(command),
         str(recipe),
         str(target),
-        env=credential_environment(root, directory),
+        env=runtime_environment(context, root),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,

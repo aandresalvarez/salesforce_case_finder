@@ -1,37 +1,37 @@
-# Case Finder + Case 360 Beta — Mac quick start
+# Case 360 Beta • Private pilot
 
-For the private internal pilot. Use an **Apple Silicon Mac (M1 or later), macOS 13 or later**, and your own work account with the pilot's data and Vertex AI permissions. Connect to Stanford VPN when required.
+Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner gives you the Case Finder wheel and the private ZIP for your computer. Keep the ZIP intact.
 
-## Install
+## Install or update
 
-1. Download the private **Case360-Mac-Pilot.zip** supplied by the pilot owner. Unzip it.
-2. Double-click **Install Case Finder Beta.command**. A Terminal window opens and installs the included Python wheel and its companion tools automatically. **You do not need to type commands, install Homebrew, or download developer tools.** Allow a few minutes; the app opens when installation finishes.
-3. Keep **Case Finder Beta.command** in your home **Applications** folder for future launches. You can close the installer window and remove the downloaded installer afterward.
+1. If Case Finder already has **Case 360 Beta** in the sidebar, start there. To install the companion or update an older version, open **Settings → Manage beta installation**. If you see the connection screen first, open **Case 360 Beta settings** there.
+2. Choose **Install from private ZIP** or **Update from private ZIP** and select the ZIP you received. Close an older beta window after it saves your work. Click **Case 360 Beta** to open the installed version.
+3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
-This installs a separate beta. Your existing Case Finder installation is unchanged. The frontend is still distributed as a Python wheel; the installer also supplies the Node engine, Python validators, Google sign-in tool and private documentation resources. It does not install an account or copy another analyst's requests.
+```text
+uv tool install --python 3.13 ./casefinder-2.2.3rc4-py3-none-any.whl
+casefinder
+```
 
-## Set up your account in the app
+## Connect your own account
 
-1. In **Set up your beta**, enter **Your work email** and select **Sign in with Google**. Complete Google/Stanford sign-in and MFA in your browser, then return to the app. Never paste passwords or sign-in codes into a request.
-2. Select **Check my access**. The app checks your identity, dataset metadata, BigQuery dry-run permission and model-project permissions. It makes no paid model call and executes no data query. If a check fails, first confirm your VPN connection. Signing in cannot grant missing organizational permissions; the pilot owner must arrange these for your account before testing.
-3. When you see **Signed in** and **Ready**, select **Continue to Case 360**. If this pilot includes development history, the app retrieves the approved documents from BigQuery using your account. You can open **History and clean data** to review saved requests.
+1. Install the Google Cloud CLI if needed. In Terminal or PowerShell, run the following command and choose your work account in the browser. It also sets the Application Default Credentials used by client libraries.
 
-Each tester starts with **$500 USD total on their Mac** and **$50 USD per request**. Change these in **Beta settings → Pilot budget**, where usage and remaining funds are shown. The total is cumulative; it does not reset monthly, when clearing history, or when updating the beta. Uncertain calls retain their reservation until accounting can settle them. Setting the request limit to zero pauses live analysis.
+```text
+gcloud auth login --update-adc
+```
 
-The included Epic/SHC/LPCH/STARR snapshot has recorded versions; a snapshot does not establish current table availability or clinical meaning. The agent checks relevant sources during analysis. You do not need repository access, resource paths or hashes for setup.
+2. In **Set up your beta**, select **Use my gcloud account**. Check the email displayed. Select **Check my access** to verify access to the data and model project. The checks include a BigQuery dry run and are free of model charges.
+3. Select **Continue to Case 360**. When the pilot includes development history, Case 360 retrieves the permitted documents from BigQuery using your account. Your own account needs permissions for the pilot resources. Connect to VPN if your access requires it.
 
-## Try the flow
+## Try a study
 
-Describe a study, attach its scoping document, and use **Add meeting notes** for later decisions. Select **Analyze request** to authorize work within your saved budget. The AI reads the documents, offers clarification suggestions, and shows the scope for your confirmation. Then build the SQL and review its evidence and dry-run result. Longer requests can take 20–30 minutes or more; use the activity panel to follow progress.
+Describe the study, attach the scoping document and add meeting notes. Select **Analyze request**. Answer the study questions, confirm the scope, then review the SQL and the dry-run result. A successful dry run verifies compilation. The review and your criteria determine whether the draft answers your study.
 
-**Dry run: Passed** means the current SQL and its outputs compiled. **Quality: HOLD** means a human must review the draft; it is separate from an execution failure. The beta does not execute the generated clinical SQL.
+Each tester starts with **USD 500 total** on this computer and **USD 50 per request**. You can change these limits in **Beta settings**. The beta validates clinical SQL with dry runs.
 
-## If you need to reconnect
+## Return to your work
 
-- Google sign-in expired: **Beta settings → Sign in and tester setup → Sign in with Google**. Return to the saved request and use **Retry and continue** or **Continue saved review**, when offered.
-- Interrupted work: open **History and clean data** and reopen the saved request. Do not create a duplicate merely to reconnect.
-- Missing permissions: share only the failed resource names shown in **Check my access** with the pilot owner. Do not send credential files or tokens.
-- macOS blocks the downloaded installer: follow your organization's software policy and [Apple's instructions for opening a trusted downloaded app](https://support.apple.com/en-us/102445). The pilot does not require disabling Gatekeeper or other security controls.
-- To update an existing pilot, close its window and run the installer for the new version. Reopen **History and clean data** to find your saved requests.
-
-Requests, answers and credentials stay in your macOS user's private application data. **History and clean data** removes only the work you select; it is not a Google sign-out action. Windows and Intel Mac delivery are not included in this installer.
+- Open **History and clean data** to reopen a saved request. Choose **Retry and continue** or **Continue saved review** when offered.
+- If sign-in expires, renew it with the same terminal command. Go to **Beta settings → Sign in and tester setup**, select **Reconnect my gcloud account**, then check access.
+- If an access check fails, use the resource name shown to request access for your account. Your terminal credentials stay with Google Cloud CLI. Case 360 keeps requests, answers, settings and budget history locally through an update.

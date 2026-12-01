@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from casefinder.case360 import onboarding, platforms, preferences, session
+from casefinder.case360 import onboarding, platforms, preferences, session, terminal
 from casefinder.case360.runtime import Runtime
 
 
@@ -238,7 +238,7 @@ def test_budget_requires_own_sign_in_and_does_not_create_run_authorization(insta
     assert not (context.parent / "runs").exists()
 
 
-def test_setup_ui_has_no_manual_resource_paths_or_terminal_login(render, install, monkeypatch):
+def test_setup_ui_connects_the_testers_terminal_account(render, install, monkeypatch):
     root, context = install
     from casefinder.ui import case360_welcome
 
@@ -247,11 +247,11 @@ def test_setup_ui_has_no_manual_resource_paths_or_terminal_login(render, install
         case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", context)
     )
     tree = render(case360_welcome.render_welcome)
-    assert {"Sign in with Google", "Check my access", "Continue to Case 360"} <= set(
+    assert {"Use my gcloud account", "Check my access", "Continue to Case 360"} <= set(
         tree.button_labels()
     )
-    assert "gcloud" not in tree.text and "SHA256" not in tree.text
-    assert "Your work email" in [x.props.get("label") for x in tree.of_type("Input")]
+    assert "gcloud auth login --update-adc" in tree.text
+    assert "SHA256" not in tree.text and not tree.of_type("Input")
     assert not tree.of_type("Number")
     assert "Save my settings" not in tree.button_labels()
     assert not next(b for b in tree.buttons() if b.text == "Continue to Case 360").enabled
@@ -653,7 +653,7 @@ def test_expired_google_grant_has_a_reconnect_action_and_survives_reopen(
     probes.assert_not_called()
     for screen in (tree, render(case360_welcome.render_welcome)):
         assert ("Sign-in expired" in screen.text) == expired
-        assert ("Reconnect Google account" in screen.button_labels()) == expired
+        assert ("Reconnect my gcloud account" in screen.button_labels()) == expired
         assert next(b for b in screen.buttons() if b.text == "Check my access").enabled == (
             not expired
         )
@@ -669,3 +669,115 @@ def test_late_failure_cannot_expire_another_login(history_setup):
     assert json.loads(file.read_text()) == current
     assert onboarding._expired("Reauthentication failed. Cannot prompt.")
     assert not onboarding._expired("Could not connect to server")
+
+
+@pytest.mark.parametrize("failure", ["no-sdk", "no-account", "no-adc", "service-adc", "mismatch"])
+def test_terminal_connection_failures_preserve_saved_work(install, monkeypatch, failure):
+    root, file = install
+    onboarding.provision(root, file)
+    saved = json.loads(file.read_text())
+    saved.update(google_account="original@example.edu", history_setup={"snapshot": "keep"})
+    preferences.atomic_json(file, saved)
+    before = file.read_bytes()
+    directory = file.parent / "test-terminal"
+    directory.mkdir()
+    adc = directory / "application_default_credentials.json"
+    if failure != "no-adc":
+        adc.write_text(json.dumps({"type": "service_account" if failure == "service-adc"
+                                  else "authorized_user"}))
+    monkeypatch.setattr(terminal, "_command", lambda *_a, **_kw: ["fixture-gcloud"])
+    config = {"paths": {"global_config_dir": str(directory)},
+              "account": None if failure == "no-account" else "new@example.edu"}
+    def discover(command, **kwargs):
+        assert command[1:] == [
+            "info", "--format=json(config.account,config.paths.global_config_dir)"]
+        if failure == "no-sdk":
+            raise FileNotFoundError
+        return SimpleNamespace(stdout=json.dumps({"config": config}))
+    monkeypatch.setattr(terminal.subprocess, "run", discover)
+    token = AsyncMock(return_value="fixture-cli-secret")
+    monkeypatch.setattr(onboarding, "_capture", token)
+    def mismatch(*_):
+        raise onboarding.SetupError("Google returned a different account.")
+    monkeypatch.setattr(onboarding, "_verify_tokens", mismatch)
+    with pytest.raises(onboarding.SetupError, match="gcloud auth login --update-adc"):
+        asyncio.run(onboarding.use_terminal_account(file))
+    assert file.read_bytes() == before
+    assert token.await_count == int(failure == "mismatch")
+
+
+def test_terminal_account_from_setup_button_reopens_and_reaches_worker(
+    render, history_setup, monkeypatch
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, _ = history_setup
+    before = json.loads(file.read_text())
+    account = before["google_account"]
+    directory = file.parent / "terminal profile"
+    directory.mkdir(mode=0o755)
+    adc = directory / "application_default_credentials.json"
+    adc.write_text('{"type":"authorized_user","refresh_token":"fixture-only"}')
+    mode = directory.stat().st_mode
+    original = adc.read_bytes()
+    expected = json.dumps({"config": {"account": account.upper(), "paths": {
+        "global_config_dir": str(directory)}}})
+    monkeypatch.setattr(terminal, "_command", lambda *_a, **_kw: ["fixture-gcloud"])
+    monkeypatch.setattr(terminal.subprocess, "run",
+                        lambda *_, **_kw: SimpleNamespace(stdout=expected))
+    token = AsyncMock(return_value="fixture-token")
+    monkeypatch.setattr(onboarding, "_capture", token)
+    ids = []
+    monkeypatch.setattr(onboarding, "_verify_tokens", lambda *args: ids.append(args))
+    monkeypatch.setattr(session, "prepare_reconfigure", AsyncMock())
+    runtime = Runtime(root / "engine", root, "node", file)
+    monkeypatch.setattr(case360_welcome, "discover", lambda: runtime)
+    monkeypatch.setattr(onboarding, "_access_probes", lambda *_: [
+        {"name": "Synthetic permission", "detail": "Checked", "passed": True}])
+    tree = render(case360_welcome.render_welcome)
+    def button(label):
+        return next(b for b in tree.buttons() if b.text == label)
+    async def wait_for_button(predicate):
+        while not predicate():
+            await asyncio.sleep(0.005)
+    async def connect():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(button("Use my gcloud account"))
+        await asyncio.wait_for(
+            wait_for_button(lambda: button("Use my gcloud account").enabled and ids), 5)
+        tree.press(button("Check my access"))
+        await asyncio.wait_for(wait_for_button(lambda: button("Continue to Case 360").enabled), 5)
+    asyncio.run(connect())
+    saved = json.loads(file.read_text())
+    assert saved["google_login_source"] == "terminal"
+    assert saved["google_account"] == account
+    assert saved["authorization_policy"] == before["authorization_policy"]
+    assert "fixture-token" not in file.read_text() and "refresh_token" not in file.read_text()
+    assert ids == [(directory, "fixture-token", account)] * 2
+    assert all(call.kwargs == {"terminal_account": account} for call in token.await_args_list)
+    assert onboarding.access_ready(saved)
+    assert "Signed in: " + account in render(case360_welcome.render_welcome).text
+    worker = runtime.environment()
+    assert worker["CLOUDSDK_CONFIG"] == str(directory)
+    assert worker["CLOUDSDK_CORE_ACCOUNT"] == account
+    assert worker["GOOGLE_APPLICATION_CREDENTIALS"] == str(adc)
+    assert adc.read_bytes() == original and directory.stat().st_mode == mode
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_empty_desktop_path_finds_personal_sdk_outside_bundle(tmp_path, windows):
+    root = tmp_path / "package"
+    home = tmp_path / "personal"
+    folder = (home / "Google/Cloud SDK/google-cloud-sdk/bin" if windows
+              else home / "google-cloud-sdk/bin")
+    folder.mkdir(parents=True)
+    wrapper = folder / ("gcloud.cmd" if windows else "gcloud")
+    wrapper.touch(mode=0o755)
+    script = folder.parent / "lib/gcloud.py"
+    script.parent.mkdir()
+    script.touch()
+    env = {"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home), "PATH": ""}
+    command = terminal._command(root, env, windows=windows)
+    assert command[-1] == str(script if windows else wrapper)

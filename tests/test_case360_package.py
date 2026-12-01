@@ -34,6 +34,7 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     run.parent.mkdir()
     run.write_text("Synthetic saved work")
     original.update(google_account="tester@example.edu", google_credentials="/synthetic/private",
+                    google_login_source="terminal",
                     tester_budget_file="/synthetic/budget.sqlite")
     context.write_text(json.dumps(original))
     context_before = context.read_bytes()
@@ -47,6 +48,7 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     assert Path(json.loads(newer_context.read_text())["runs_root"]) / run.name == run
     assert context.read_bytes() == context_before
     assert json.loads(newer_context.read_text())["google_account"] == "tester@example.edu"
+    assert json.loads(newer_context.read_text())["google_login_source"] == "terminal"
     assert json.loads(newer_context.read_text())["tester_budget_file"] == "/synthetic/budget.sqlite"
     package.activate(one)
     assert json.loads((tmp_path / "private/active-release.json").read_text())["root"] == str(one)

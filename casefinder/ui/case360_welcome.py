@@ -7,7 +7,7 @@ from pathlib import Path
 
 from nicegui import ui
 
-from ..case360 import onboarding, session
+from ..case360 import onboarding, session, terminal
 from ..case360.runtime import discover
 from .components.actions import muted, primary, secondary
 
@@ -19,10 +19,10 @@ def render_welcome() -> None:
         return
     context_file = runtime.context_file
     context = json.loads(context_file.read_text())
-    signed = bool(context.get("google_account"))
+    expired = onboarding.needs_sign_in(context)
+    signed = bool(context.get("google_account")) and not expired
     ready = onboarding.access_ready(context)
     busy = False
-    signing = False
 
     with ui.column().classes("w-full cf-reading").style("max-width:820px;gap:16px"):
         with ui.column().style("gap:8px"):
@@ -38,43 +38,36 @@ def render_welcome() -> None:
             .style("padding:20px;border-radius:14px;gap:12px")
         ):
             with ui.row().classes("w-full items-center justify-between"):
-                ui.label("1. Sign in").classes("cf-h2")
+                ui.label("1. Connect your terminal account").classes("cf-h2")
                 sign_badge = ui.badge(
                     "Signed in" if signed else "Not signed in",
                     color="positive" if signed else "grey-7",
                 )
             identity = ui.label(
-                "Signed in: " + context["google_account"] if signed else "Connect your work account"
+                "Signed in: " + context["google_account"] if signed else "No account connected"
             ).style("font-weight:600")
-            email = (
-                ui.input("Your work email", value=context.get("google_account", ""))
-                .classes("w-full")
-                .props("dense outlined")
-            )
-            muted(
-                "Google/Stanford verifies your account in the browser. "
-                "Return here after signing in."
-            )
+            muted("Sign in with your own Google Cloud CLI in Terminal or PowerShell. "
+                  "Use the same work account for the models and BigQuery.")
+            ui.label(terminal.LOGIN_COMMAND).classes("font-mono select-all")
             sign_status = ui.label(
-                "Account connected. Next, check your access."
+                "Run the terminal command above, then select Reconnect my gcloud account."
+                if expired
+                else "Account connected. Next, check your access."
                 if signed
-                else "Sign in to connect your account."
+                else "After the command finishes, select Use my gcloud account."
             ).props('role="status" aria-live="polite"')
 
             async def sign_in() -> None:
-                nonlocal signed, ready, busy, signing
-                busy, ready, signing = True, False, True
+                nonlocal signed, ready, busy
+                busy = True
                 refresh()
-                sign_badge.set_text("Signing in…")
+                sign_badge.set_text("Checking account…")
                 sign_badge.props("color=blue")
-                sign_status.text = (
-                    "Checking saved sign-in. Complete Google/Stanford sign-in if a browser opens…"
-                )
-                cancel.enable()
+                sign_status.text = "Checking your terminal account and application credentials…"
                 try:
-                    await session.prepare_reconfigure()
-                    await onboarding.sign_in((email.value or "").strip(), context_file)
+                    await onboarding.use_terminal_account(context_file)
                     signed = True
+                    ready = False
                     identity.text = (
                         "Signed in: " + json.loads(context_file.read_text())["google_account"]
                     )
@@ -84,17 +77,13 @@ def render_welcome() -> None:
                     signed = bool(json.loads(context_file.read_text()).get("google_account"))
                     sign_status.text = str(error)
                 except Exception:  # noqa: BLE001 - never expose credential diagnostics
-                    sign_status.text = "Sign-in could not finish. Check your network and try again."
+                    sign_status.text = ("Could not verify the terminal account. Check your "
+                                        "connection, run the command above and try again.")
                 finally:
-                    busy = signing = False
-                    cancel.disable()
+                    busy = False
                     refresh()
 
-            with ui.row():
-                sign = secondary("Change account" if signed else "Sign in with Google", sign_in)
-                cancel = secondary("Cancel sign-in", onboarding.cancel_login)
-                cancel.disable()
-                cancel.set_visibility(False)
+            sign = secondary("Use my gcloud account", sign_in)
         with (
             ui.card()
             .classes("w-full")
@@ -201,16 +190,11 @@ def render_welcome() -> None:
             expired = onboarding.needs_sign_in(saved)
             signed = bool(saved.get("google_account")) and not expired
             state = "Signed in" if signed else "Not signed in"
-            sign_action = "Change account" if signed else "Sign in with Google"
             if expired:
-                state, sign_action, ready = "Sign-in expired", "Reconnect Google account", False
+                state, ready = "Sign-in expired", False
                 identity.text = "Work account: " + saved["google_account"]
-                if not signing:
-                    sign_status.text = "Select Reconnect Google account to renew your sign-in."
-            sign.set_text(sign_action)
+            sign.set_text("Reconnect my gcloud account" if expired else "Use my gcloud account")
             sign.set_enabled(not busy)
-            email.set_enabled(not busy)
-            cancel.set_visibility(signing)
             check_button.set_enabled(signed and not busy)
             start.set_enabled(signed and ready and not busy)
             sign_badge.set_text(state)
@@ -235,7 +219,7 @@ def render_welcome() -> None:
                 "them to your account."
             )
             ui.label(
-                "If sign-in expires, return here to reconnect. "
+                "If sign-in expires, run the terminal command above and reconnect here. "
                 "Your saved work and budget usage are "
                 "preserved. Model availability is checked on your first request."
             )

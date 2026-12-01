@@ -89,6 +89,7 @@ def context_for(root: Path, manifest: dict) -> Path:
                 for key in (
                     "google_account",
                     "google_credentials",
+                    "google_login_source",
                     "authorization_policy",
                     "tester_budget_file",
                 )
