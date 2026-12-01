@@ -67,6 +67,8 @@ def progress_text(item: dict) -> str:
     if kind == "stage":
         return PHASES.get(item.get("stage"), "Processing the request")
     if kind == "model":
+        if item.get("phase") == "continue-author":
+            return "Continuing the SQL draft from the saved response"
         if str(item.get("phase", "")).startswith("intake-source-lookup-"):
             return "AI is reading your attachments and meeting notes"
         if str(item.get("phase", "")).startswith("author-lookup-"):

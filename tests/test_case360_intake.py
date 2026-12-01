@@ -292,7 +292,10 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(re
 
 
 @pytest.mark.parametrize("verified", [True, False])
-def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, verified):
+@pytest.mark.parametrize("draft_interrupted", [True, False])
+def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, verified, draft_interrupted):
+    action = "Continue drafting SQL" if draft_interrupted else "Continue saved review"
+
     class SavedReviewClient(IntakeClient):
         resumed = False
 
@@ -314,14 +317,17 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
             if method == "get_run" and self.resumed:
                 assert "Analysis in progress" in tree.text
                 assert "Saved SQL" not in tree.text
-                assert "Continue saved review" not in tree.button_labels()
+                assert action not in tree.button_labels()
             return await super().request(method, params, **kwargs)
 
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
+                cut = draft_interrupted and not self.resumed
                 result.update(execution_status=self.view()["execution_status"],
-                              packages=[{"sql": "saved synthetic SQL"}],
+                              packages=[] if cut else [{"sql": "saved synthetic SQL"}],
+                              ledger=[{"phase": "generate", "billing_model": "gemini-4-neon",
+                                       "finish": "MAX_TOKENS"}] if cut else [],
                               scope_confirmation_required=False)
             return result
 
@@ -336,8 +342,8 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
         monkeypatch.setattr(flow.asyncio, "sleep", lambda _: real_sleep(0))
         with tree.client:
             await restore()
-            assert "Continue saved review" in tree.button_labels()
-            press(tree, "Continue saved review")
+            assert action in tree.button_labels()
+            press(tree, action)
             for _ in range(5):
                 await real_sleep(0)
             assert client.resumed is verified
@@ -345,7 +351,7 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
             assert not any(m in {"prepare_intake", "authorize_run", "start_run"}
                            for m, _ in client.calls)
             if verified:
-                assert "Continue saved review" not in tree.button_labels()
+                assert action not in tree.button_labels()
                 assert [p for m, p in client.calls if m == "resume_run"] == [
                     {"checkpoint_sha256": "c" * 64}
                 ]

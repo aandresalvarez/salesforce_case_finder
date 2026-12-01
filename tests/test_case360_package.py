@@ -88,6 +88,20 @@ def test_connection_settings_are_explicit_and_do_not_authorize_a_run(tmp_path, m
     assert json.loads(context.read_text())["authorization_policy"]["live_enabled"] is False
 
 
+def test_neon_profile_carries_over_only_for_the_same_account_and_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path))
+    from synthetic import REQUESTER_EMAIL
+
+    context = tmp_path / "context.json"
+    previous = {"expected_principal": REQUESTER_EMAIL, "model_profile": "neon_xhigh",
+                "route_verification_sha256": "b" * 64}
+    for principal, route, retained in ((REQUESTER_EMAIL, "b", True), (REQUESTER_EMAIL, "c", False),
+                                      ("new@example.invalid", "b", False)):
+        context.write_text(json.dumps({"authorization_policy": previous}))
+        package.configure(context, "a" * 64, principal, 5, route * 64)
+        assert ("model_profile" in json.loads(context.read_text())["authorization_policy"]) is retained
+
+
 def test_only_manifest_bound_relative_links_inside_package_are_allowed(tmp_path):
     root = tmp_path / "release"
     release(root)

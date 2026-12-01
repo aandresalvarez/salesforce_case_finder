@@ -800,7 +800,19 @@ def render(*, run_id: str | None = None) -> None:
         with evidence:
             render_sources(result)
         recovery.clear()
-        if result.get("packages") and result.get("execution_status") in {"FAILED", "INTERRUPTED"}:
+        interrupted = result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+        draft_cut = interrupted and not result.get("packages") and any(
+            row.get("phase") == "generate" and row.get("billing_model") == "gemini-4-neon"
+            and row.get("finish") in {"MAX_TOKENS", "CONTINUATION"}
+            for row in result.get("ledger", [])
+        )
+        if draft_cut:
+            with recovery, ui.column().classes("c360-card"):
+                ui.label("SQL drafting was interrupted").classes("c360-card-title")
+                ui.label("Your confirmed scope, answers and sources are saved. "
+                         "The beta will check where the author stopped and continue within your request budget.")
+                ui.button("Continue drafting SQL", on_click=continue_review).props("unelevated no-caps")
+        if result.get("packages") and interrupted:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("Your SQL and completed checks are saved").classes("c360-card-title")
                 ui.label(
@@ -833,6 +845,7 @@ def render(*, run_id: str | None = None) -> None:
                     ).props("unelevated no-caps")
             recovered = (
                 result.get("execution_status") == "FAILED"
+                and not result.get("packages") and not draft_cut
                 and (c.state.get("suggestion_recovery") or c.state.get("scope_recovery"))
                 and not c.state.get("analysis_stale")
             )
@@ -855,6 +868,9 @@ def render(*, run_id: str | None = None) -> None:
             if result.get("review_membership_pending")
             else "Review the questions, proposed decisions and scope summary."
             if result.get("scope_confirmation_required")
+            else "The SQL draft is ready for your review."
+            if result.get("packages") and interrupted
+            else "Continue drafting from the saved response." if draft_cut
             else "Analysis stopped. Saved sources and results remain available."
             if result.get("execution_status") == "FAILED"
             else "Review the saved result and any unresolved decisions."

@@ -195,6 +195,11 @@ def configure(context: Path, snapshot: str, principal: str, cap: float, route: s
             "bigquery_job_project": "som-rit-phi-starr-trek",
             "route_verification_sha256": route,
         }
+        previous = value.get("authorization_policy", {})
+        if (previous.get("model_profile") == "neon_xhigh"
+                and previous.get("expected_principal") == principal
+                and previous.get("route_verification_sha256") == route):
+            policy["model_profile"] = "neon_xhigh"
     value.update(source_profile=snapshot or None, authorization_policy=policy)
     if principal:
         from . import budgets

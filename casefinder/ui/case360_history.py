@@ -92,8 +92,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return
-                ui.label('Verified checkpoint. Previously generated SQL and '
-                         'recorded charges will be reused.')
+                ui.label("Verified checkpoint. Continue from the saved author response."
+                         if proof.get("resumes_author_cursor") else
+                         "Verified checkpoint. Previously generated SQL and recorded charges will be reused.")
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))
