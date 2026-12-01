@@ -584,7 +584,9 @@ def test_source_recovery_button_requires_an_interrupted_document_phase():
 
     cut = {"execution_status": "FAILED", "ledger": [{"phase": "intake-source-decision"}]}
     assert interrupted_source_review(cut)
-    assert interrupted_source_review({"execution_status": "FAILED", "source_charge_check": {"pending_phases": ["intake-source-decision"]}})
+    pending = {"pending_phases": ["intake-source-decision"]}
+    assert interrupted_source_review({"execution_status": "FAILED", "source_charge_check": pending})
     assert not interrupted_source_review({**cut, "execution_status": "COMPLETED"})
-    assert not interrupted_source_review({**cut, "intake_source_review": {"working_notes": "saved"}})
+    reviewed = {**cut, "intake_source_review": {"working_notes": "saved"}}
+    assert not interrupted_source_review(reviewed)
     assert not interrupted_source_review({**cut, "ledger": [{"phase": "generate"}]})

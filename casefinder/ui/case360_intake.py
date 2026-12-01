@@ -48,7 +48,8 @@ ERROR_TEXT = {
 
 
 def interrupted_source_review(result: dict) -> bool:
-    if result.get("execution_status") not in {"FAILED", "INTERRUPTED"} or result.get("intake_source_review"):
+    interrupted = result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+    if not interrupted or result.get("intake_source_review"):
         return False
     ledger = result.get("ledger", [])
     if ledger:
@@ -890,7 +891,8 @@ def render(*, run_id: str | None = None) -> None:
             else "The SQL draft is ready for your review."
             if result.get("packages") and interrupted
             else "Continue drafting from the saved response." if draft_cut
-            else "Continue reading sources to check saved progress." if interrupted_source_review(result)
+            else "Continue reading sources to check saved progress."
+            if interrupted_source_review(result)
             else "Analysis stopped. Saved sources and results remain available."
             if result.get("execution_status") == "FAILED"
             else "Review the saved result and any unresolved decisions."
