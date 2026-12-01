@@ -94,7 +94,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     return
                 ui.label("Verified checkpoint. Continue from the saved author response."
                          if proof.get("resumes_author_cursor") else
-                         "Verified checkpoint. Previously generated SQL and recorded charges will be reused.")
+                         "Verified checkpoint. Previously generated SQL and recorded charges "
+                         "will be reused.")
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))

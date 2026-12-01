@@ -99,7 +99,8 @@ def test_neon_profile_carries_over_only_for_the_same_account_and_route(tmp_path,
                                       ("new@example.invalid", "b", False)):
         context.write_text(json.dumps({"authorization_policy": previous}))
         package.configure(context, "a" * 64, principal, 5, route * 64)
-        assert ("model_profile" in json.loads(context.read_text())["authorization_policy"]) is retained
+        current = json.loads(context.read_text())["authorization_policy"]
+        assert ("model_profile" in current) is retained
 
 
 def test_only_manifest_bound_relative_links_inside_package_are_allowed(tmp_path):

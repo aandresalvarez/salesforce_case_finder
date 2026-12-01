@@ -810,8 +810,10 @@ def render(*, run_id: str | None = None) -> None:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("SQL drafting was interrupted").classes("c360-card-title")
                 ui.label("Your confirmed scope, answers and sources are saved. "
-                         "The beta will check where the author stopped and continue within your request budget.")
-                ui.button("Continue drafting SQL", on_click=continue_review).props("unelevated no-caps")
+                         "The beta will check where the author stopped and continue within "
+                         "your request budget.")
+                ui.button("Continue drafting SQL", on_click=continue_review).props(
+                    "unelevated no-caps")
         if result.get("packages") and interrupted:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("Your SQL and completed checks are saved").classes("c360-card-title")

@@ -293,7 +293,8 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(re
 
 @pytest.mark.parametrize("verified", [True, False])
 @pytest.mark.parametrize("draft_interrupted", [True, False])
-def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, verified, draft_interrupted):
+def test_saved_sql_continues_only_from_verified_checkpoint(
+        render, monkeypatch, verified, draft_interrupted):
     action = "Continue drafting SQL" if draft_interrupted else "Continue saved review"
 
     class SavedReviewClient(IntakeClient):
