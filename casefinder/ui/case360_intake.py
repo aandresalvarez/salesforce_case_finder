@@ -47,6 +47,15 @@ ERROR_TEXT = {
 }
 
 
+def interrupted_source_review(result: dict) -> bool:
+    if result.get("execution_status") not in {"FAILED", "INTERRUPTED"} or result.get("intake_source_review"):
+        return False
+    ledger = result.get("ledger", [])
+    if ledger:
+        return all(row.get("phase", "").startswith("intake-source-") for row in ledger)
+    return bool(result.get("source_charge_check"))
+
+
 def render(*, run_id: str | None = None) -> None:
     model: dict = {
         "busy": False,
@@ -736,6 +745,8 @@ def render(*, run_id: str | None = None) -> None:
         analyze.text = (
             "Retry and continue"
             if model["view"] and model["view"].get("phase") == "PREPARED"
+            else "Continue reading sources"
+            if interrupted_source_review(model["result"] or {})
             else "Update scope analysis"
             if state.get("analysis")
             else "Analyze request"
@@ -814,6 +825,12 @@ def render(*, run_id: str | None = None) -> None:
                          "your request budget.")
                 ui.button("Continue drafting SQL", on_click=continue_review).props(
                     "unelevated no-caps")
+        if interrupted_source_review(result):
+            with recovery, ui.column().classes("c360-card"):
+                ui.label("Source reading was interrupted").classes("c360-card-title")
+                ui.label("Your attachments and answers are saved. Choose Continue reading sources "
+                         "to check the last response and its charge. An unconfirmed charge stays "
+                         "reserved. The beta can resume a verified reading checkpoint.")
         if result.get("packages") and interrupted:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("Your SQL and completed checks are saved").classes("c360-card-title")
@@ -873,6 +890,7 @@ def render(*, run_id: str | None = None) -> None:
             else "The SQL draft is ready for your review."
             if result.get("packages") and interrupted
             else "Continue drafting from the saved response." if draft_cut
+            else "Continue reading sources to check saved progress." if interrupted_source_review(result)
             else "Analysis stopped. Saved sources and results remain available."
             if result.get("execution_status") == "FAILED"
             else "Review the saved result and any unresolved decisions."

@@ -578,3 +578,13 @@ def test_recovered_advice_can_be_answered_and_continued_without_another_intake_a
         assert [p['cap_usd'] for m, p in client.calls if m == 'authorize_run'] == [49]
 
     asyncio.run(check())
+
+def test_source_recovery_button_requires_an_interrupted_document_phase():
+    from casefinder.ui.case360_intake import interrupted_source_review
+
+    cut = {"execution_status": "FAILED", "ledger": [{"phase": "intake-source-decision"}]}
+    assert interrupted_source_review(cut)
+    assert interrupted_source_review({"execution_status": "FAILED", "source_charge_check": {"pending_phases": ["intake-source-decision"]}})
+    assert not interrupted_source_review({**cut, "execution_status": "COMPLETED"})
+    assert not interrupted_source_review({**cut, "intake_source_review": {"working_notes": "saved"}})
+    assert not interrupted_source_review({**cut, "ledger": [{"phase": "generate"}]})
