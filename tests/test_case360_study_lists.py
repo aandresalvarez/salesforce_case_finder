@@ -7,6 +7,16 @@ import pytest
 from casefinder.ui.case360_study_lists import bind_csv
 
 
+def test_category_parameters_do_not_prompt_for_a_study_roster():
+    from types import SimpleNamespace
+
+    from casefinder.ui.case360_study_lists import render_study_list
+
+    client = SimpleNamespace(capabilities=["study_lists"])
+    parent = {"package": {"cohort": {"sql": "SELECT 1 WHERE 'a' IN UNNEST(@allowed_codes)"}}}
+    render_study_list(client, "run", {}, parent, None, 0, None)
+
+
 def test_upload_is_bound_to_the_version_after_the_last_chunk():
     data = b"specimen\n" + b"00420\n" * 10000
     calls = []

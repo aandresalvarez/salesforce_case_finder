@@ -590,3 +590,12 @@ def test_source_recovery_button_requires_an_interrupted_document_phase():
     reviewed = {**cut, "intake_source_review": {"working_notes": "saved"}}
     assert not interrupted_source_review(reviewed)
     assert not interrupted_source_review({**cut, "ledger": [{"phase": "generate"}]})
+def test_blocked_draft_status_explains_undeclared_category_inputs():
+    from casefinder.ui.case360_intake import interrupted_sql_status
+
+    assert "outside the confirmed scope" in interrupted_sql_status(
+        {"stop_reason": "Package violates shared contract: EXTERNAL_INPUT_NOT_IN_CONTRACT:codes"}
+    )
+    assert "interrupted" in interrupted_sql_status({"stop_reason": "Transport error"})
+
+

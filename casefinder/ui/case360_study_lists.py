@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 
 from nicegui import ui
 
@@ -35,7 +36,10 @@ def render_study_list(client, run_id, reference, parent, record, last_revision, 
         return
     if record and not record.get("study_input"):
         return
-    if not record and "unnest" not in parent["package"]["cohort"]["sql"].lower():
+    if not record and not re.search(
+        r"\bunnest\s*\(\s*(?:\[|@case360_study_rows\b)",
+        parent["package"]["cohort"]["sql"], re.IGNORECASE,
+    ):
         return
     revision = record["revision"] if record else 0
     params = {

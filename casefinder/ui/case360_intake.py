@@ -57,6 +57,13 @@ def interrupted_source_review(result: dict) -> bool:
     return bool(result.get("source_charge_check"))
 
 
+def interrupted_sql_status(result: dict) -> str:
+    if "EXTERNAL_INPUT_NOT_IN_CONTRACT:" in str(result.get("stop_reason") or ""):
+        return ("The original draft needs a correction. It uses input values outside the "
+                "confirmed scope. Review the study questions and saved SQL below.")
+    return "The SQL draft is saved. Its validation or review was interrupted."
+
+
 def render(*, run_id: str | None = None) -> None:
     model: dict = {
         "busy": False,
@@ -888,7 +895,7 @@ def render(*, run_id: str | None = None) -> None:
             if result.get("review_membership_pending")
             else "Review the questions, proposed decisions and scope summary."
             if result.get("scope_confirmation_required")
-            else "The SQL draft is ready for your review."
+            else interrupted_sql_status(result)
             if result.get("packages") and interrupted
             else "Continue drafting from the saved response." if draft_cut
             else "Continue reading sources to check saved progress."
