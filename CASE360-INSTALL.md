@@ -13,7 +13,7 @@ ZIP as received. On a new computer with uv installed, open Terminal or
 PowerShell in the folder containing the wheel and install the supplied version:
 
 ```text
-uv tool install --python 3.13 ./casefinder-2.2.3rc4-py3-none-any.whl
+uv tool install --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
 casefinder
 ```
 

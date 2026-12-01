@@ -46,8 +46,9 @@ def render_welcome() -> None:
             identity = ui.label(
                 "Signed in: " + context["google_account"] if signed else "No account connected"
             ).style("font-weight:600")
-            muted("Sign in with your own Google Cloud CLI in Terminal or PowerShell. "
-                  "Use the same work account for the models and BigQuery.")
+            muted("Already signed in with gcloud? Select Use my gcloud account below. "
+                  "For a first sign-in or to renew your credentials, run this command "
+                  "in Terminal or PowerShell with your work account.")
             ui.label(terminal.LOGIN_COMMAND).classes("font-mono select-all")
             sign_status = ui.label(
                 "Run the terminal command above, then select Reconnect my gcloud account."

@@ -781,3 +781,31 @@ def test_empty_desktop_path_finds_personal_sdk_outside_bundle(tmp_path, windows)
     env = {"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home), "PATH": ""}
     command = terminal._command(root, env, windows=windows)
     assert command[-1] == str(script if windows else wrapper)
+
+
+def test_public_wheel_upgrade_keeps_external_profile_read_only_and_pins_identity(install):
+    root, context_file = install
+    directory = context_file.parent / "personal-sdk"
+    directory.mkdir(mode=0o755)
+    mode = directory.stat().st_mode
+    adc = directory / "application_default_credentials.json"
+    adc.write_bytes(b"synthetic")
+    # The official 2.2.2 updater copies just these credential fields into a new context.
+    context = {"google_account": "tester@example.edu", "google_credentials": str(directory)}
+    env = onboarding.runtime_environment(context, root)
+    assert env["CLOUDSDK_CORE_ACCOUNT"] == "tester@example.edu"
+    assert env["CLOUDSDK_CONFIG"] == str(directory)
+    assert env["GOOGLE_APPLICATION_CREDENTIALS"] == str(adc)
+    assert directory.stat().st_mode == mode and adc.read_bytes() == b"synthetic"
+    missing = directory / "removed"
+    onboarding.runtime_environment({**context, "google_credentials": str(missing)}, root)
+    assert not missing.exists()
+
+
+def test_legacy_application_google_profile_keeps_its_original_behavior(install):
+    root, file = install
+    directory = file.parent / "google" / ("1" * 32)
+    ctx = {"google_account": "tester@example.edu", "google_credentials": str(directory)}
+    env = onboarding.runtime_environment(ctx, root)
+    assert directory.is_dir() and env["CLOUDSDK_CONFIG"] == str(directory)
+    assert "CLOUDSDK_CORE_ACCOUNT" not in env

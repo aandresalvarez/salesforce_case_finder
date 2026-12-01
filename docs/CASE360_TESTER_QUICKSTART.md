@@ -9,13 +9,13 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --python 3.13 ./casefinder-2.2.3rc4-py3-none-any.whl
+uv tool install --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
 casefinder
 ```
 
 ## Connect your own account
 
-1. Install the Google Cloud CLI if needed. In Terminal or PowerShell, run the following command and choose your work account in the browser. It also sets the Application Default Credentials used by client libraries.
+1. Install the Google Cloud CLI if needed. If you already use the same gcloud account and Application Default Credentials, select **Use my gcloud account** now. For initial setup or renewal, run the command below in Terminal or PowerShell and choose your work account in the browser. It also sets the Application Default Credentials used by client libraries.
 
 ```text
 gcloud auth login --update-adc

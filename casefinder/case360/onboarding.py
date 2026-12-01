@@ -104,7 +104,7 @@ def credential_environment(
 ) -> dict[str, str]:
     if not directory.is_absolute() or directory.resolve() != directory:
         raise SetupError("Google sign-in storage must not contain links.")
-    if terminal_account is None:
+    if terminal_account is None and directory.is_relative_to(preferences.data_root() / "google"):
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         directory.chmod(0o700)
     names = ("HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE",
@@ -141,6 +141,12 @@ def _terminal_account(context: dict) -> str | None:
         if not context.get("google_account"):
             raise SetupError("Connect your terminal account to continue.")
         return context["google_account"]
+    # Older public wheels carry the selected account and credential directory
+    # across an update, but predate the source marker. External profiles still
+    # belong to the tester. Pin the saved identity without changing the directory.
+    directory = context.get("google_credentials")
+    if directory and not Path(directory).is_relative_to(preferences.data_root() / "google"):
+        return context.get("google_account")
     return None
 
 
