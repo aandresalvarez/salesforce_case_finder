@@ -4,6 +4,7 @@ on:
     branches: [main, alvaro/case360-intake-sources]
   pull_request:
     paths:
+      - '.gitattributes'
       - 'casefinder/**'
       - 'tests/**'
       - 'tools/verify_wheel_upgrade.py'
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       published:
-        description: Verify the public update from version 2.2.1 after publication
+        description: Verify the public update from version 2.2.2 after publication
         type: boolean
         default: false
 permissions:

@@ -31,7 +31,14 @@ def main(argv: list[str] | None = None) -> int:
     onboarding.provision(root, context)
     saved = json.loads(context.read_text())
     os.environ.update(onboarding.runtime_environment(saved, root))
-    if onboarding.pilot(root) and not saved.get("authorization_policy", {}).get("live_enabled"):
+    settings = onboarding.pilot(root)
+    if settings and (
+        not saved.get("authorization_policy", {}).get("live_enabled")
+        or (
+            args != ["--review"]
+            and (onboarding.needs_sign_in(saved) or not onboarding.history_ready(saved, settings))
+        )
+    ):
         os.environ["CASE360_OPEN_SETUP"] = "1"
     os.environ.update(CASE360_CHANNEL="private-beta", CASE360_RUNTIME_CONTEXT=str(context),
                       CASEFINDER_CASE360="1", CASEFINDER_UPDATE_CHECK="0",

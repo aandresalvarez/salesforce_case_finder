@@ -1,0 +1,2 @@
+# The desktop client and engine compare the exact bytes during their handshake.
+casefinder/case360/protocol.json text eol=lf

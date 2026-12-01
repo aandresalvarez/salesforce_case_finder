@@ -67,6 +67,9 @@ def check_python() -> tuple[str, str, list[str]]:
     newest = config.python_label(config.PYTHON_NEWEST)
     if update.running_from_checkout():
         remedy = [f"Rebuild the environment on Python {newest}:", f"    uv sync --python {newest}"]
+    elif update.Version(config.VERSION).is_prerelease:
+        remedy = ["Open the private pilot installer supplied with this version. "
+                  "It includes the supported Python runtime and keeps your saved work."]
     elif update.can_replace_itself():
         remedy = [f"Move this copy onto Python {newest}:", "    casefinder --update"]
     else:

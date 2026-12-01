@@ -115,6 +115,11 @@ If someone handed you the `.whl` file directly instead, point at the file:
 cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any.whl"
 ```
 
+The private pilot owner supplies the candidate wheel
+`casefinder-2.2.3rc5-py3-none-any.whl` and the companion ZIP for your system.
+Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
+[Private pilot setup](CASE360-INSTALL.md)
+
 **Step 3 — connect to the VPN, check the machine, then start it.** Case Finder
 needs the VPN to reach BigQuery, so connect first, then:
 

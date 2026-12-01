@@ -67,6 +67,8 @@ def progress_text(item: dict) -> str:
     if kind == "stage":
         return PHASES.get(item.get("stage"), "Processing the request")
     if kind == "model":
+        if item.get("phase") == "continue-author":
+            return "Continuing the SQL draft from the saved response"
         if str(item.get("phase", "")).startswith("intake-source-lookup-"):
             return "AI is reading your attachments and meeting notes"
         if str(item.get("phase", "")).startswith("author-lookup-"):
@@ -316,7 +318,9 @@ def render(*, run_id: str | None = None) -> None:
                 from .case360_result import current_dry_run_status
 
                 compiled = current_dry_run_status(result) == "Passed for this SQL and all outputs"
-                if result["execution_status"] != "COMPLETED":
+                if view.get("sql_revisions_artifact"):
+                    status.text = "Review the checks for your selected SQL version below."
+                elif result["execution_status"] != "COMPLETED":
                     status.text = "Analysis stopped. Your request and saved work are preserved."
                 elif result.get("packages") and compiled:
                     status.text = "SQL passed compilation and is ready for your review."

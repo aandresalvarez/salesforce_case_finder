@@ -68,7 +68,8 @@ def fixture(root: Path) -> tuple[dict[str, str], Path]:
     }, marker
 
 
-def check_sidebar(python: Path, root: Path, env: dict[str, str], marker: Path) -> None:
+def check_sidebar(python: Path, root: Path, env: dict[str, str], marker: Path,
+                  browser_channel: str | None = None) -> None:
     """Click the real installed page and observe the detached process on this OS."""
     server_code = """
 from pathlib import Path
@@ -90,7 +91,7 @@ ui.run(host=main.HOST, port=port, reload=False, show=False)
                 time.sleep(0.1)
             port = port_file.read_text()
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch()
+                browser = playwright.chromium.launch(channel=browser_channel)
                 page = browser.new_page()
                 origin = f"http://127.0.0.1:{port}"
                 response = page.request.get(origin + "/case360")
@@ -124,11 +125,17 @@ def main() -> None:
     parser.add_argument("--wheel", type=Path)
     parser.add_argument("--published", action="store_true")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--previous-version", default="2.2.2")
+    parser.add_argument("--previous-wheel", type=Path)
+    parser.add_argument("--browser-channel", choices=["chrome", "msedge", "chromium"])
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     repo = "https://github.com/aandresalvarez/salesforce_case_finder/releases/download"
     published = f"{repo}/v{args.version}/casefinder-{args.version}-py3-none-any.whl"
     candidate = published if args.published else str(args.wheel.resolve())
+    previous = str(args.previous_wheel.resolve()) if args.previous_wheel else (
+        f"{repo}/v{args.previous_version}/casefinder-{args.previous_version}-py3-none-any.whl"
+    )
     with tempfile.TemporaryDirectory(prefix="casefinder-wheel-upgrade-") as temporary:
         root = Path(temporary)
         profile = root / "saved-state"
@@ -158,10 +165,9 @@ def main() -> None:
                 raise RuntimeError(result.stdout + result.stderr)
             return result
 
-        run(["uv", "tool", "install", "--python", "3.13",
-             f"{repo}/v2.2.1/casefinder-2.2.1-py3-none-any.whl"])
+        run(["uv", "tool", "install", "--python", "3.13", previous])
         entry = root / "bin" / ("casefinder.exe" if os.name == "nt" else "casefinder")
-        assert "2.2.1" in run([str(entry), "--version"]).stdout
+        assert args.previous_version in run([str(entry), "--version"]).stdout
         if args.published:
             update = subprocess.run([str(entry), "--update"], env=env, cwd=root,
                                     text=True, capture_output=True, timeout=180)
@@ -183,14 +189,28 @@ def main() -> None:
              "assert config.CASE360_AVAILABLE and not config.CASE360_ENABLED; "
              "assert {'/search','/lists','/sql','/case360'} <= {r.path for r in app.routes}; "
              "assert config._resolve_views_path().is_file()"])
-        check_sidebar(python, root, env, marker)
+        schema_sha256 = None
+        if not args.published:
+            # Compare to the Git blob, not the working tree, which may use Windows newlines.
+            repository = Path(__file__).resolve().parents[1]
+            blob = subprocess.check_output([
+                "git", "-C", str(repository), "cat-file", "blob",
+                "HEAD:casefinder/case360/protocol.json",
+            ])
+            schema_sha256 = run([str(python), "-c", "from casefinder.case360.client import "
+                                 "SCHEMA_HASH; print(SCHEMA_HASH)"]).stdout.strip()
+            if schema_sha256 != hashlib.sha256(blob).hexdigest():
+                raise ValueError("Installed wheel changed the desktop protocol bytes")
+        check_sidebar(python, root, env, marker, args.browser_channel)
         assert before == {name: hashlib.sha256((profile / name).read_bytes()).hexdigest()
                           for name in saved}
-        args.report.write_text(json.dumps({"version": args.version, "old_version": "2.2.1",
+        args.report.write_text(json.dumps({
+            "version": args.version, "old_version": args.previous_version,
             "platform": os.name, "published_updater": args.published,
             "beta_available": True, "legacy_routes_available": True,
             "sidebar_click_launched_companion_once": True, "zip_management_in_settings": True,
-            "preserved_saved_files": len(saved), "clinical_queries": 0}, indent=2) + "\n")
+            "preserved_saved_files": len(saved), "desktop_protocol_sha256": schema_sha256,
+            "clinical_queries": 0}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

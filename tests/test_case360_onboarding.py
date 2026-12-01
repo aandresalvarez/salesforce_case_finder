@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from casefinder.case360 import onboarding, platforms, preferences, session
+from casefinder.case360 import onboarding, platforms, preferences, session, terminal
 from casefinder.case360.runtime import Runtime
 
 
@@ -238,7 +238,7 @@ def test_budget_requires_own_sign_in_and_does_not_create_run_authorization(insta
     assert not (context.parent / "runs").exists()
 
 
-def test_setup_ui_has_no_manual_resource_paths_or_terminal_login(render, install, monkeypatch):
+def test_setup_ui_connects_the_testers_terminal_account(render, install, monkeypatch):
     root, context = install
     from casefinder.ui import case360_welcome
 
@@ -247,11 +247,11 @@ def test_setup_ui_has_no_manual_resource_paths_or_terminal_login(render, install
         case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", context)
     )
     tree = render(case360_welcome.render_welcome)
-    assert {"Sign in with Google", "Check my access", "Continue to Case 360"} <= set(
+    assert {"Use my gcloud account", "Check my access", "Continue to Case 360"} <= set(
         tree.button_labels()
     )
-    assert "gcloud" not in tree.text and "SHA256" not in tree.text
-    assert "Your work email" in [x.props.get("label") for x in tree.of_type("Input")]
+    assert "gcloud auth login --update-adc" in tree.text
+    assert "SHA256" not in tree.text and not tree.of_type("Input")
     assert not tree.of_type("Number")
     assert "Save my settings" not in tree.button_labels()
     assert not next(b for b in tree.buttons() if b.text == "Continue to Case 360").enabled
@@ -475,3 +475,337 @@ def test_welcome_continue_navigates_only_after_checks(render, install, monkeypat
         assert destinations == ["/case360"]
 
     asyncio.run(run())
+
+
+@pytest.fixture
+def history_setup(install):
+    import hashlib
+    import time
+
+    root, file = install
+    onboarding.provision(root, file)
+    settings_file = root / "pilot-resources/bootstrap.json"
+    settings = json.loads(settings_file.read_text())
+    recipe = root / "pilot-resources/development-history.json"
+    recipe.write_text(
+        "{}"
+    )  # The engine validates the digest and materializes rows in its own tests.
+    settings.update(
+        bigquery_job_project="som-rit-phi-starr-trek",
+        development_history={
+            "sha256": hashlib.sha256(recipe.read_bytes()).hexdigest(),
+            "snapshot_id": "f" * 64,
+        },
+    )
+    settings_file.write_text(json.dumps(settings))
+    context = json.loads(file.read_text())
+    context.update(
+        google_account="synthetic@example.edu", google_credentials=str(file.parent / "own")
+    )
+    context["setup_access"] = {
+        "binding": onboarding._access_binding(context),
+        "checked_at": time.time(),
+        "checks": [{"name": "test", "passed": True, "detail": "Ready"}],
+    }
+    preferences.atomic_json(file, context)
+    return root, file, settings
+
+
+def test_private_setup_binds_current_account_index_visible_to_new_requests(
+    render, history_setup, monkeypatch
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, settings = history_setup
+    destinations = []
+    monkeypatch.setattr(
+        case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", file)
+    )
+    monkeypatch.setattr(session, "prepare_reconfigure", AsyncMock())
+    monkeypatch.setattr(case360_welcome.ui.navigate, "to", destinations.append)
+    calls = []
+
+    async def fetch(_, current, recipe, target, project):
+        calls.append((current["google_account"], target))
+        assert (
+            recipe.parent == root / "pilot-resources"
+            and project == settings["bigquery_job_project"]
+        )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"synthetic test result")
+        return {"snapshot_id": settings["development_history"]["snapshot_id"]}
+
+    monkeypatch.setattr(onboarding, "_sync_history", fetch)
+    assert not onboarding.history_ready(json.loads(file.read_text()), settings)
+    with pytest.raises(onboarding.SetupError, match="history"):
+        onboarding.complete_setup(file)
+    tree = render(case360_welcome.render_welcome)
+    assert "permitted development documents" in tree.text
+
+    async def use():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Continue to Case 360"))
+        await asyncio.sleep(0)
+        assert destinations == ["/case360"]
+
+    asyncio.run(use())
+    saved = json.loads(file.read_text())
+    assert calls[0][0] == saved["google_account"]
+    assert (
+        saved["cohort_ontology_mode"] == "guided_v2"
+        and saved["historical_condition"] == "history_enriched"
+    )
+    assert onboarding.history_ready(saved, settings)
+    onboarding.provision(root, file)
+    assert json.loads(file.read_text()) == saved
+    assert not onboarding.history_ready(dict(saved, google_account="another@example.edu"), settings)
+
+
+@pytest.mark.parametrize(
+    "failure", ["denied", "wrong_release", "account_changed", "tampered_recipe"]
+)
+def test_failed_history_sync_cannot_enable_fallback_or_change_saved_work(
+    history_setup, monkeypatch, failure
+):
+    root, file, settings = history_setup
+    before = json.loads(file.read_text())
+    sentinel = file.parent / "saved-request.json"
+    sentinel.write_text('{"answers":[1,2]}')
+    if failure == "tampered_recipe":
+        (root / "pilot-resources/development-history.json").write_text("changed")
+
+    async def fetch(_, current, recipe, target, project):
+        assert failure != "tampered_recipe"
+        if failure == "denied":
+            raise onboarding.SetupError("Account needs read access")
+        if failure == "account_changed":
+            preferences.atomic_json(file, dict(current, google_account="other@example.edu"))
+        return {"snapshot_id": "0" * 64}
+
+    monkeypatch.setattr(onboarding, "_sync_history", fetch)
+    with pytest.raises(onboarding.SetupError):
+        asyncio.run(onboarding.prepare_history(file))
+    after = json.loads(file.read_text())
+    assert not onboarding.history_ready(after, settings)
+    assert after == (
+        dict(before, google_account="other@example.edu") if failure == "account_changed" else before
+    )
+    assert sentinel.read_text() == '{"answers":[1,2]}'
+
+
+def test_history_bootstrap_gates_new_intake_and_keeps_saved_conversations(
+    render, history_setup, monkeypatch
+):
+    from casefinder import main
+    from casefinder.case360 import runtime
+    from casefinder.ui import case360_conversation, case360_page
+
+    root, file, _ = history_setup
+    monkeypatch.setattr(main.config, "CASE360_ENABLED", True)
+    monkeypatch.setattr(runtime, "discover", lambda: Runtime(root / "engine", root, "node", file))
+    destinations, rendered = [], []
+    monkeypatch.setattr(main.ui.navigate, "to", destinations.append)
+    monkeypatch.setattr(case360_page, "render", lambda: rendered.append(True))
+    monkeypatch.setattr(case360_conversation, "active_request", lambda: None)
+    render(main.case360_route)
+    assert destinations == ["/case360/welcome"] and not rendered
+    monkeypatch.setattr(case360_conversation, "active_request", lambda: "run-saved")
+    render(main.case360_route)
+    assert rendered == [True] and destinations == ["/case360/welcome"]
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_expired_google_grant_has_a_reconnect_action_and_survives_reopen(
+    render, history_setup, monkeypatch, expired
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, _ = history_setup
+    before = json.loads(file.read_text())
+    monkeypatch.setattr(
+        case360_welcome, "discover", lambda: Runtime(root / "engine", root, "node", file)
+    )
+    failure = (
+        onboarding.SignInRequired("Reconnect your Google account to continue.")
+        if expired
+        else onboarding.SetupError("Check your connection.")
+    )
+    monkeypatch.setattr(onboarding, "_capture", AsyncMock(side_effect=failure))
+    probes = AsyncMock()
+    monkeypatch.setattr(onboarding, "_access_probes", probes)
+    tree = render(case360_welcome.render_welcome)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Check my access"))
+        await asyncio.sleep(0)
+
+    asyncio.run(check())
+    saved = json.loads(file.read_text())
+    assert onboarding.needs_sign_in(saved) == expired
+    assert saved["google_account"] == before["google_account"]
+    assert saved["authorization_policy"] == before["authorization_policy"]
+    assert "setup_access" not in saved
+    probes.assert_not_called()
+    for screen in (tree, render(case360_welcome.render_welcome)):
+        assert ("Sign-in expired" in screen.text) == expired
+        assert ("Reconnect my gcloud account" in screen.button_labels()) == expired
+        assert next(b for b in screen.buttons() if b.text == "Check my access").enabled == (
+            not expired
+        )
+        assert not next(b for b in screen.buttons() if b.text == "Continue to Case 360").enabled
+
+
+def test_late_failure_cannot_expire_another_login(history_setup):
+    _, file, _ = history_setup
+    attempted = json.loads(file.read_text())
+    current = dict(attempted, google_credentials="/different/sign-in")
+    preferences.atomic_json(file, current)
+    onboarding._remember_expiry(file, attempted)
+    assert json.loads(file.read_text()) == current
+    assert onboarding._expired("Reauthentication failed. Cannot prompt.")
+    assert not onboarding._expired("Could not connect to server")
+
+
+@pytest.mark.parametrize("failure", ["no-sdk", "no-account", "no-adc", "service-adc", "mismatch"])
+def test_terminal_connection_failures_preserve_saved_work(install, monkeypatch, failure):
+    root, file = install
+    onboarding.provision(root, file)
+    saved = json.loads(file.read_text())
+    saved.update(google_account="original@example.edu", history_setup={"snapshot": "keep"})
+    preferences.atomic_json(file, saved)
+    before = file.read_bytes()
+    directory = file.parent / "test-terminal"
+    directory.mkdir()
+    adc = directory / "application_default_credentials.json"
+    if failure != "no-adc":
+        adc.write_text(json.dumps({"type": "service_account" if failure == "service-adc"
+                                  else "authorized_user"}))
+    monkeypatch.setattr(terminal, "_command", lambda *_a, **_kw: ["fixture-gcloud"])
+    config = {"paths": {"global_config_dir": str(directory)},
+              "account": None if failure == "no-account" else "new@example.edu"}
+    def discover(command, **kwargs):
+        assert command[1:] == [
+            "info", "--format=json(config.account,config.paths.global_config_dir)"]
+        if failure == "no-sdk":
+            raise FileNotFoundError
+        return SimpleNamespace(stdout=json.dumps({"config": config}))
+    monkeypatch.setattr(terminal.subprocess, "run", discover)
+    token = AsyncMock(return_value="fixture-cli-secret")
+    monkeypatch.setattr(onboarding, "_capture", token)
+    def mismatch(*_):
+        raise onboarding.SetupError("Google returned a different account.")
+    monkeypatch.setattr(onboarding, "_verify_tokens", mismatch)
+    with pytest.raises(onboarding.SetupError, match="gcloud auth login --update-adc"):
+        asyncio.run(onboarding.use_terminal_account(file))
+    assert file.read_bytes() == before
+    assert token.await_count == int(failure == "mismatch")
+
+
+def test_terminal_account_from_setup_button_reopens_and_reaches_worker(
+    render, history_setup, monkeypatch
+):
+    from nicegui import core
+
+    from casefinder.ui import case360_welcome
+
+    root, file, _ = history_setup
+    before = json.loads(file.read_text())
+    account = before["google_account"]
+    directory = file.parent / "terminal profile"
+    directory.mkdir(mode=0o755)
+    adc = directory / "application_default_credentials.json"
+    adc.write_text('{"type":"authorized_user","refresh_token":"fixture-only"}')
+    mode = directory.stat().st_mode
+    original = adc.read_bytes()
+    expected = json.dumps({"config": {"account": account.upper(), "paths": {
+        "global_config_dir": str(directory)}}})
+    monkeypatch.setattr(terminal, "_command", lambda *_a, **_kw: ["fixture-gcloud"])
+    monkeypatch.setattr(terminal.subprocess, "run",
+                        lambda *_, **_kw: SimpleNamespace(stdout=expected))
+    token = AsyncMock(return_value="fixture-token")
+    monkeypatch.setattr(onboarding, "_capture", token)
+    ids = []
+    monkeypatch.setattr(onboarding, "_verify_tokens", lambda *args: ids.append(args))
+    monkeypatch.setattr(session, "prepare_reconfigure", AsyncMock())
+    runtime = Runtime(root / "engine", root, "node", file)
+    monkeypatch.setattr(case360_welcome, "discover", lambda: runtime)
+    monkeypatch.setattr(onboarding, "_access_probes", lambda *_: [
+        {"name": "Synthetic permission", "detail": "Checked", "passed": True}])
+    tree = render(case360_welcome.render_welcome)
+    def button(label):
+        return next(b for b in tree.buttons() if b.text == label)
+    async def wait_for_button(predicate):
+        while not predicate():
+            await asyncio.sleep(0.005)
+    async def connect():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(button("Use my gcloud account"))
+        await asyncio.wait_for(
+            wait_for_button(lambda: button("Use my gcloud account").enabled and ids), 5)
+        tree.press(button("Check my access"))
+        await asyncio.wait_for(wait_for_button(lambda: button("Continue to Case 360").enabled), 5)
+    asyncio.run(connect())
+    saved = json.loads(file.read_text())
+    assert saved["google_login_source"] == "terminal"
+    assert saved["google_account"] == account
+    assert saved["authorization_policy"] == before["authorization_policy"]
+    assert "fixture-token" not in file.read_text() and "refresh_token" not in file.read_text()
+    assert ids == [(directory, "fixture-token", account)] * 2
+    assert all(call.kwargs == {"terminal_account": account} for call in token.await_args_list)
+    assert onboarding.access_ready(saved)
+    assert "Signed in: " + account in render(case360_welcome.render_welcome).text
+    worker = runtime.environment()
+    assert worker["CLOUDSDK_CONFIG"] == str(directory)
+    assert worker["CLOUDSDK_CORE_ACCOUNT"] == account
+    assert worker["GOOGLE_APPLICATION_CREDENTIALS"] == str(adc)
+    assert adc.read_bytes() == original and directory.stat().st_mode == mode
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_empty_desktop_path_finds_personal_sdk_outside_bundle(tmp_path, windows):
+    root = tmp_path / "package"
+    home = tmp_path / "personal"
+    folder = (home / "Google/Cloud SDK/google-cloud-sdk/bin" if windows
+              else home / "google-cloud-sdk/bin")
+    folder.mkdir(parents=True)
+    wrapper = folder / ("gcloud.cmd" if windows else "gcloud")
+    wrapper.touch(mode=0o755)
+    script = folder.parent / "lib/gcloud.py"
+    script.parent.mkdir()
+    script.touch()
+    env = {"HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home), "PATH": ""}
+    command = terminal._command(root, env, windows=windows)
+    assert command[-1] == str(script if windows else wrapper)
+
+
+def test_public_wheel_upgrade_keeps_external_profile_read_only_and_pins_identity(install):
+    root, context_file = install
+    directory = context_file.parent / "personal-sdk"
+    directory.mkdir(mode=0o755)
+    mode = directory.stat().st_mode
+    adc = directory / "application_default_credentials.json"
+    adc.write_bytes(b"synthetic")
+    # The official 2.2.2 updater copies just these credential fields into a new context.
+    context = {"google_account": "tester@example.edu", "google_credentials": str(directory)}
+    env = onboarding.runtime_environment(context, root)
+    assert env["CLOUDSDK_CORE_ACCOUNT"] == "tester@example.edu"
+    assert env["CLOUDSDK_CONFIG"] == str(directory)
+    assert env["GOOGLE_APPLICATION_CREDENTIALS"] == str(adc)
+    assert directory.stat().st_mode == mode and adc.read_bytes() == b"synthetic"
+    missing = directory / "removed"
+    onboarding.runtime_environment({**context, "google_credentials": str(missing)}, root)
+    assert not missing.exists()
+
+
+def test_legacy_application_google_profile_keeps_its_original_behavior(install):
+    root, file = install
+    directory = file.parent / "google" / ("1" * 32)
+    ctx = {"google_account": "tester@example.edu", "google_credentials": str(directory)}
+    env = onboarding.runtime_environment(ctx, root)
+    assert directory.is_dir() and env["CLOUDSDK_CONFIG"] == str(directory)
+    assert "CLOUDSDK_CORE_ACCOUNT" not in env

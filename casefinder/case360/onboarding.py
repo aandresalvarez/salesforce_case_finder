@@ -1,12 +1,9 @@
-"""Private pilot setup: included resources and an isolated, user-owned Google login.
-
-No developer credentials, ambient gcloud configuration or paid model calls are
-used here. The browser owns password/MFA entry; the app never collects them.
-"""
+"""Private pilot setup with explicitly verified tester credentials and included resources."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -15,11 +12,21 @@ import time
 import uuid
 from pathlib import Path
 
-from . import package, platforms, preferences
+from . import package, platforms, preferences, terminal
 
 
 class SetupError(ValueError):
     """A message safe to show without provider diagnostics or credentials."""
+
+
+class SignInRequired(SetupError):
+    """The account provider requires an interactive sign-in."""
+
+
+def _expired(message: str) -> bool:
+    return any(marker in message.lower() for marker in (
+        "reauth", "invalid_grant", "invalid_rapt", "expired or revoked", "no active account"
+    ))
 
 
 _login_process: asyncio.subprocess.Process | None = None
@@ -47,6 +54,18 @@ def pilot(root: Path | None = None) -> dict | None:
         or not re.fullmatch(r"[a-f0-9]{64}", value.get("route_sha256", ""))
     ):
         raise SetupError("The private pilot resources are incompatible. Reinstall this beta.")
+    if "development_history" in value:
+        history = value["development_history"]
+        if (
+            not isinstance(history, dict)
+            or set(history) != {"snapshot_id", "sha256"}
+            or not all(
+                isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in history.values()
+            )
+        ):
+            raise SetupError(
+                "The development history package is incompatible. Reinstall this beta."
+            )
     return value
 
 
@@ -80,11 +99,14 @@ def provision(root: Path, context_file: Path) -> None:
     preferences.atomic_json(context_file, context)
 
 
-def credential_environment(root: Path, directory: Path) -> dict[str, str]:
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+def credential_environment(
+    root: Path, directory: Path, *, terminal_account: str | None = None
+) -> dict[str, str]:
     if not directory.is_absolute() or directory.resolve() != directory:
         raise SetupError("Google sign-in storage must not contain links.")
-    directory.chmod(0o700)
+    if terminal_account is None and directory.is_relative_to(preferences.data_root() / "google"):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        directory.chmod(0o700)
     names = ("HOME", "USER", "TMPDIR", "LANG", "LC_ALL", "SSL_CERT_FILE",
              "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE",
              "LOCALAPPDATA", "APPDATA", "TEMP", "TMP")
@@ -95,6 +117,7 @@ def credential_environment(root: Path, directory: Path) -> dict[str, str]:
             if os.name == "nt" else [str(root / "google-cloud-sdk/bin"),
                                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
         "CLOUDSDK_CONFIG": str(directory),
+        **({"CLOUDSDK_CORE_ACCOUNT": terminal_account} if terminal_account else {}),
         "GOOGLE_APPLICATION_CREDENTIALS": str(directory / "application_default_credentials.json"),
         "CLOUDSDK_PYTHON": str(platforms.python_path(root)),
         "CLOUDSDK_PYTHON_SITEPACKAGES": "0",
@@ -108,7 +131,23 @@ def credential_environment(root: Path, directory: Path) -> dict[str, str]:
 
 def runtime_environment(context: dict, root: Path) -> dict[str, str]:
     directory = context.get("google_credentials")
-    return credential_environment(root, Path(directory)) if directory else {}
+    return credential_environment(
+        root, Path(directory), terminal_account=_terminal_account(context)
+    ) if directory else {}
+
+
+def _terminal_account(context: dict) -> str | None:
+    if context.get("google_login_source") == "terminal":
+        if not context.get("google_account"):
+            raise SetupError("Connect your terminal account to continue.")
+        return context["google_account"]
+    # Older public wheels carry the selected account and credential directory
+    # across an update, but predate the source marker. External profiles still
+    # belong to the tester. Pin the saved identity without changing the directory.
+    directory = context.get("google_credentials")
+    if directory and not Path(directory).is_relative_to(preferences.data_root() / "google"):
+        return context.get("google_account")
+    return None
 
 
 async def cancel_login() -> None:
@@ -123,36 +162,46 @@ async def cancel_login() -> None:
             await _login_process.wait()
 
 
-async def _capture(root: Path, directory: Path, *arguments: str) -> str:
+async def _capture(
+    root: Path, directory: Path, *arguments: str, terminal_account: str | None = None
+) -> str:
     process = await asyncio.create_subprocess_exec(
         *platforms.google_command(root),
         *arguments,
-        env=credential_environment(root, directory),
+        env=credential_environment(root, directory, terminal_account=terminal_account),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
     )
     try:
-        raw, _ = await asyncio.wait_for(process.communicate(), 40)
+        raw, diagnostic = await asyncio.wait_for(process.communicate(), 40)
     except BaseException:
         if process.returncode is None:
             process.kill()
             await process.wait()
         raise
     if process.returncode:
-        raise SetupError("Google sign-in needs renewal. Select Sign in with Google and try again.")
+        if _expired(diagnostic.decode(errors="replace")):
+            raise SignInRequired("Reconnect your Google account to continue.")
+        raise SetupError("Could not check Google sign-in. Check your connection and try again.")
     return raw.decode().strip()
 
 
 def _verify_tokens(directory: Path, cli_token: str, expected: str) -> None:
     import google.auth
     import requests
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
 
     credentials, _ = google.auth.load_credentials_from_file(
         str(directory / "application_default_credentials.json"), scopes=_SCOPES
     )
-    credentials.refresh(Request())
+    try:
+        credentials.refresh(Request())
+    except RefreshError as error:
+        if _expired(str(error)):
+            raise SignInRequired("Reconnect your Google account to continue.") from None
+        raise SetupError("Google could not refresh your sign-in. Check your connection.") from None
     for token in (cli_token, credentials.token):
         response = requests.post(
             "https://oauth2.googleapis.com/tokeninfo",
@@ -160,6 +209,8 @@ def _verify_tokens(directory: Path, cli_token: str, expected: str) -> None:
             timeout=15,
             allow_redirects=False,
         )
+        if response.status_code in (400, 401):
+            raise SignInRequired("Reconnect your Google account to continue.")
         if response.status_code != 200:
             raise SetupError("Google could not verify this sign-in. Sign in again.")
         identity = response.json()
@@ -202,6 +253,70 @@ async def _saved_sign_in(root: Path, email: str) -> Path | None:
     return None
 
 
+async def _select_account(
+    root: Path, context_file: Path, email: str, directory: Path, *, from_terminal: bool
+) -> None:
+    from .. import bq, cache
+    from . import session
+
+    await session.prepare_reconfigure()
+    if _login_cancelled:
+        raise SetupError("Sign-in was cancelled. Your previous account is unchanged.")
+    context = json.loads(context_file.read_text())
+    old = context.get("authorization_policy", {})
+    if context.get("google_account") != email and (pilot(root) or {}).get("development_history"):
+        for key in ("precedent_snapshot", "historical_condition", "history_setup"):
+            context.pop(key, None)
+    if old.get("expected_principal", "").lower() != email:
+        context["authorization_policy"] = {"live_enabled": False, "max_paid_usd": 0}
+    context.update(google_credentials=str(directory), google_account=email)
+    if from_terminal:
+        context["google_login_source"] = "terminal"
+    else:
+        context.pop("google_login_source", None)
+    context.pop("setup_access", None)
+    context.pop("setup_reauth", None)
+    env = runtime_environment(context, root)
+    preferences.atomic_json(context_file, context)
+    if not from_terminal:
+        os.environ.pop("CLOUDSDK_CORE_ACCOUNT", None)
+    os.environ.update(env)
+    with bq._CLIENT_LOCK:
+        if bq._CLIENT is not None:
+            bq._CLIENT.close()
+            bq._CLIENT = None
+    cache.clear_all()
+
+
+async def use_terminal_account(context_file: Path) -> None:
+    """Select the active local user only after both CLI and ADC identities agree."""
+    global _login_cancelled
+    root = bundle_root()
+    if root is None:
+        raise SetupError("Install the private tester package first.")
+    if _login_lock.locked():
+        raise SetupError("An account check is already in progress.")
+    async with _login_lock:
+        _login_cancelled = False
+        try:
+            directory, account = await asyncio.to_thread(terminal.profile, root)
+        except terminal.TerminalError as error:
+            raise SetupError(str(error)) from None
+        if not re.fullmatch(r"[^\s@-][^\s@]*@[^\s@]+\.[^\s@]+", account):
+            raise SetupError("Select your own work account in gcloud and try again.")
+        try:
+            token = await _capture(root, directory, "auth", "print-access-token",
+                                   terminal_account=account)
+            await asyncio.to_thread(_verify_tokens, directory, token, account)
+        except SignInRequired:
+            raise SignInRequired("Your terminal sign-in expired. Run " + terminal.LOGIN_COMMAND
+                                 + " and try again.") from None
+        except SetupError as error:
+            raise SetupError(str(error) + " In Terminal, run " + terminal.LOGIN_COMMAND
+                             + " with the same account.") from None
+        await _select_account(root, context_file, account, directory, from_terminal=True)
+
+
 async def sign_in(email: str, context_file: Path) -> None:
     global _login_process, _login_cancelled
     email = email.strip().lower()
@@ -241,29 +356,7 @@ async def sign_in(email: str, context_file: Path) -> None:
                     )
                 token = await _capture(root, directory, "auth", "print-access-token")
                 await asyncio.to_thread(_verify_tokens, directory, token, email)
-            from . import session
-
-            await session.prepare_reconfigure()
-            if _login_cancelled:
-                raise SetupError("Sign-in was cancelled. Your previous account is unchanged.")
-            # The old account/context remains selected until both new credentials match.
-            context = json.loads(context_file.read_text())
-            old = context.get("authorization_policy", {})
-            if old.get("expected_principal", "").lower() != email.lower():
-                context["authorization_policy"] = {"live_enabled": False, "max_paid_usd": 0}
-            context["google_credentials"] = str(directory)
-            context["google_account"] = email
-            context.pop("setup_access", None)
-            preferences.atomic_json(context_file, context)
-            # Original Case Finder's client is initialized lazily after first-run setup.
-            os.environ.update(credential_environment(root, directory))
-            from .. import bq, cache
-
-            with bq._CLIENT_LOCK:
-                if bq._CLIENT is not None:
-                    bq._CLIENT.close()
-                    bq._CLIENT = None
-            cache.clear_all()
+            await _select_account(root, context_file, email, directory, from_terminal=False)
         except TimeoutError:
             await cancel_login()
             raise SetupError(
@@ -299,8 +392,13 @@ async def check_access(context_file: Path) -> list[dict]:
     if root is None or not settings or not context.get("google_account"):
         raise SetupError("Sign in with your own Google account first.")
     directory = Path(context["google_credentials"])
-    token = await _capture(root, directory, "auth", "print-access-token")
-    await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    try:
+        token = await _capture(root, directory, "auth", "print-access-token",
+                               terminal_account=_terminal_account(context))
+        await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    except SignInRequired:
+        _remember_expiry(context_file, context)
+        raise
     checks = await asyncio.to_thread(_access_probes, root, settings, token)
     current = json.loads(context_file.read_text())
     if (
@@ -308,6 +406,7 @@ async def check_access(context_file: Path) -> list[dict]:
         and checks
         and all(c["passed"] for c in checks)
     ):
+        current.pop("setup_reauth", None)
         current["setup_access"] = {
             "binding": _access_binding(context),
             "checked_at": time.time(),
@@ -321,17 +420,144 @@ def _access_binding(context: dict) -> list:
     return [context.get(k) for k in ("google_account", "google_credentials", "source_profile")]
 
 
+def _remember_expiry(context_file: Path, attempted: dict) -> None:
+    current = json.loads(context_file.read_text())
+    binding = _access_binding(current)[:2]
+    if binding == _access_binding(attempted)[:2]:
+        current["setup_reauth"] = binding
+        current.pop("setup_access", None)
+        preferences.atomic_json(context_file, current)
+
+
+def needs_sign_in(context: dict) -> bool:
+    return bool(
+        context.get("google_account")
+        and context.get("setup_reauth") == _access_binding(context)[:2]
+    )
+
+
 def access_ready(context: dict) -> bool:
     proof = context.get("setup_access", {})
     checks = proof.get("checks", [])
     age = time.time() - proof.get("checked_at", 0)
     return bool(
         context.get("google_account")
+        and not needs_sign_in(context)
         and checks
         and all(c["passed"] for c in checks)
         and proof.get("binding") == _access_binding(context)
         and 0 <= age < 3600
     )
+
+
+def _history_name(email: str, snapshot: str) -> str:
+    key = hashlib.sha256((email.lower() + "\0" + snapshot).encode()).hexdigest()
+    return "history/" + key[:40] + ".sqlite"
+
+
+def history_ready(context: dict, settings: dict | None) -> bool:
+    history = (settings or {}).get("development_history")
+    if not history:
+        return True
+    email = context.get("google_account")
+    if not email or needs_sign_in(context):
+        return False
+    name = _history_name(email, history["snapshot_id"])
+    path = Path(context["resource_root"]) / name
+    return bool(
+        context.get("history_setup") == {"account": email, "snapshot_id": history["snapshot_id"]}
+        and context.get("historical_condition") == "history_enriched"
+        and context.get("cohort_ontology_mode") == "guided_v2"
+        and context.get("precedent_snapshot") == name
+        and path.is_file()
+        and path == path.resolve()
+    )
+
+
+async def _sync_history(
+    root: Path, context: dict, recipe: Path, target: Path, project: str
+) -> dict:
+    directory = Path(context["google_credentials"])
+    token = await _capture(root, directory, "auth", "print-access-token",
+                           terminal_account=_terminal_account(context))
+    await asyncio.to_thread(_verify_tokens, directory, token, context["google_account"])
+    command = root / "engine/desktop_bridge/history_release.py"
+    process = await asyncio.create_subprocess_exec(
+        str(platforms.python_path(root)),
+        "-E",
+        "-s",
+        "-B",
+        str(command),
+        str(recipe),
+        str(target),
+        env=runtime_environment(context, root),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        message = json.dumps({"token": token, "project": project}).encode()
+        raw, _ = await asyncio.wait_for(process.communicate(message), 240)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        raise
+    if process.returncode == 3:
+        raise SetupError("Your account needs read access to the Case 360 development history.")
+    if process.returncode == 4:
+        raise SetupError(
+            "The documents differ from this pilot. Check your history access or update the beta."
+        )
+    if process.returncode:
+        raise SetupError("Could not prepare development history. Check your connection.")
+    return json.loads(raw)
+
+
+async def prepare_history(context_file: Path) -> None:
+    root = bundle_root()
+    settings = pilot(root)
+    history = (settings or {}).get("development_history")
+    if not history:
+        return
+    context = json.loads(context_file.read_text())
+    if not access_ready(context):
+        raise SetupError("Select Check my access to prepare development history.")
+    recipe = root / "pilot-resources/development-history.json"
+    if hashlib.sha256(recipe.read_bytes()).hexdigest() != history["sha256"]:
+        raise SetupError("The development history package has changed. Reinstall this beta.")
+    email = context["google_account"]
+    name = _history_name(email, history["snapshot_id"])
+    target = Path(context["resource_root"]) / name
+    if not target.is_absolute() or target != target.resolve():
+        raise SetupError("History storage must be a private directory without links.")
+    try:
+        receipt = await _sync_history(
+            root, context, recipe, target, settings["bigquery_job_project"]
+        )
+    except SignInRequired:
+        _remember_expiry(context_file, context)
+        raise
+    except (TimeoutError, OSError) as error:
+        raise SetupError(
+            "History setup could not finish. Check your network and disk space."
+        ) from error
+    current = json.loads(context_file.read_text())
+    if not access_ready(current) or _access_binding(current) != _access_binding(context):
+        raise SetupError("Your sign-in or sources changed. Check access for the current account.")
+    if (
+        receipt.get("snapshot_id") != history["snapshot_id"]
+        or not target.is_file()
+        or target.resolve() != target
+    ):
+        raise SetupError("The development history version could not be verified.")
+    current.update(
+        history_setup={"account": email, "snapshot_id": history["snapshot_id"]},
+        precedent_snapshot=name,
+        historical_condition="history_enriched",
+        cohort_ontology_mode="guided_v2",
+    )
+    preferences.atomic_json(context_file, current)
 
 
 def complete_setup(context_file: Path) -> None:
@@ -340,6 +566,8 @@ def complete_setup(context_file: Path) -> None:
     context = json.loads(context_file.read_text())
     if not access_ready(context):
         raise SetupError("Select Check my access to finish setup.")
+    if not history_ready(context, pilot()):
+        raise SetupError("Prepare development history with your work account to finish setup.")
     cap = context.get("authorization_policy", {}).get("max_paid_usd", 0)
     settings = budgets.ensure(context["google_account"], cap or budgets.DEFAULT_REQUEST)
     save_budget(context_file, settings["request_usd"])

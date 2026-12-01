@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -26,11 +27,14 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     package.activate(one)
     context = package.context_for(one, package.verify(one))
     assert re.fullmatch(r"[A-Za-z0-9_-]{1,96}", json.loads(context.read_text())["installation_id"])
+    # Simulate a pre-candidate release, with the history inside its installation.
+    original = json.loads(context.read_text())
+    original["runs_root"] = str(context.parent / "runs")
     run = context.parent / "runs" / "synthetic-request.json"
     run.parent.mkdir()
     run.write_text("Synthetic saved work")
-    original = json.loads(context.read_text())
     original.update(google_account="tester@example.edu", google_credentials="/synthetic/private",
+                    google_login_source="terminal",
                     tester_budget_file="/synthetic/budget.sqlite")
     context.write_text(json.dumps(original))
     context_before = context.read_bytes()
@@ -41,8 +45,10 @@ def test_side_by_side_update_and_rollback_keep_requests(tmp_path, monkeypatch):
     assert json.loads(newer_context.read_text())["resource_root"] != \
         json.loads(context.read_text())["resource_root"]
     assert run.read_text() == "Synthetic saved work"
+    assert Path(json.loads(newer_context.read_text())["runs_root"]) / run.name == run
     assert context.read_bytes() == context_before
     assert json.loads(newer_context.read_text())["google_account"] == "tester@example.edu"
+    assert json.loads(newer_context.read_text())["google_login_source"] == "terminal"
     assert json.loads(newer_context.read_text())["tester_budget_file"] == "/synthetic/budget.sqlite"
     package.activate(one)
     assert json.loads((tmp_path / "private/active-release.json").read_text())["root"] == str(one)
@@ -80,6 +86,21 @@ def test_connection_settings_are_explicit_and_do_not_authorize_a_run(tmp_path, m
         package.configure(context, "", REQUESTER_EMAIL, 5, "b" * 64)
     package.configure(context, "a" * 64, "", 0, "")
     assert json.loads(context.read_text())["authorization_policy"]["live_enabled"] is False
+
+
+def test_neon_profile_carries_over_only_for_the_same_account_and_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path))
+    from synthetic import REQUESTER_EMAIL
+
+    context = tmp_path / "context.json"
+    previous = {"expected_principal": REQUESTER_EMAIL, "model_profile": "neon_xhigh",
+                "route_verification_sha256": "b" * 64}
+    for principal, route, retained in ((REQUESTER_EMAIL, "b", True), (REQUESTER_EMAIL, "c", False),
+                                      ("new@example.invalid", "b", False)):
+        context.write_text(json.dumps({"authorization_policy": previous}))
+        package.configure(context, "a" * 64, principal, 5, route * 64)
+        current = json.loads(context.read_text())["authorization_policy"]
+        assert ("model_profile" in current) is retained
 
 
 def test_only_manifest_bound_relative_links_inside_package_are_allowed(tmp_path):

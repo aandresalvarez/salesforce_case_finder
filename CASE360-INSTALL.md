@@ -6,24 +6,48 @@ opens the installed beta directly from the sidebar beside Search, Lists and SQL.
 to the front and keeps its current session. Installing this wheel does not authorize model calls or replace
 Case Finder's configuration.
 
-The beta uses a private companion ZIP containing pinned Python, Node, Google
-tools and pilot documentation. Get the ZIP for your computer from the pilot
-owner. To install or update it, go to **Settings → Manage beta installation**
-in Case Finder and select the private ZIP for your computer. Once installed,
-select **Case 360 Beta** in the sidebar to open it directly.
-A new tester can also use the installer in the extracted ZIP without installing
-Python or Node separately.
+The pilot owner supplies a Case Finder wheel and the private ZIP for your
+computer. Save your work and quit Case Finder and the beta window. Install the
+wheel first, including when updating an existing installation. In Terminal or
+PowerShell, open the folder containing the wheel and run these commands.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
-In the beta, sign in with your own work account, check access, and select
-**Continue to Case 360**. The pilot has a $500 total limit per tester on this
+```text
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
+casefinder --version
+```
+
+Verify the displayed version is `2.2.3rc5`, then run `casefinder`. Under
+**Settings → Manage beta installation**, select **Install from private ZIP**
+or **Update from private ZIP** and choose the ZIP as received. Open **Case
+360 Beta** in the sidebar.
+
+Case Finder 2.2.2 can select an empty history folder if it imports the ZIP
+itself. Updating the wheel first preserves the active history. If you already
+used that older importer, **Beta settings → Private packages and rollback →
+Installed version** lets you reactivate the preceding beta and open its history.
+
+Each tester needs the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)
+on their own computer and permission to use the pilot's BigQuery datasets and
+model project. In Terminal or PowerShell run:
+
+```text
+gcloud auth login --update-adc
+```
+
+Choose your work account in the browser. The command also sets your local
+Application Default Credentials for BigQuery. In the beta select **Use my
+gcloud account**, check the displayed email, select **Check my access**, then
+**Continue to Case 360**. If your sign-in expires, repeat the command and
+select **Reconnect my gcloud account**. The pilot has a $500 total limit per tester on this
 computer and a $50 request limit, editable in Beta settings. Setup makes no
 paid model calls. The account still needs the required dataset/model access.
 
 Companion updates install alongside previous versions. They retain requests,
 account configuration, previous contexts and budget usage. Close an older beta
 window before opening a newly installed version. Use **History and clean data**
-when you decide to remove research work. Regular Case Finder settings and the
-beta's Google credentials remain separate.
+when you decide to remove research work. A previously configured tester can
+reopen saved requests and can switch to terminal credentials in Beta settings.
 
 Windows x64 uses WebView2 for the native window. If it is absent, the launcher
 opens the same localhost UI in the default browser. Mac keeps its native window.

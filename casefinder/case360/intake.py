@@ -23,13 +23,15 @@ SCOPE_LABELS = {
 }
 
 
-def researcher_text(question: dict) -> str:
+def researcher_text(
+    question: dict, fallback: str = "Please ask the analyst to provide researcher wording."
+) -> str:
     value = question.get("researcher_text", "")
     if not value or re.search(
         r"`|\b\w+_\w+\b|\b(?:SELECT|JOIN|WHERE|INFORMATION_SCHEMA)\b|\b[\w-]+\.[\w-]+\.[\w-]+\b",
         value,
     ):
-        return "Please ask the analyst to provide researcher wording."
+        return fallback
     return value
 
 
@@ -158,13 +160,14 @@ class IntakeSession:
             raise ValueError("The saved attachment has changed.")
         return bytes(data)
 
-    async def prepare(self, action: str) -> dict:
+    async def prepare(self, action: str, *, saved_sql: dict | None = None) -> dict:
         async with self.lock:
             result = await self.client.request(
                 "prepare_intake",
                 {
                     "expected_revision": self.state["revision"],
                     "action": action,
+                    **({"saved_sql": saved_sql} if saved_sql else {}),
                 },
                 run_id=self.run_id,
             )

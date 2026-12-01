@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import zipfile
+from collections.abc import Callable
 
 from nicegui import ui
 
@@ -74,14 +75,20 @@ def _json(value: object) -> None:
     render_json(value)
 
 
-def render_result(result: dict, run_id: str | None = None, reference: dict | None = None) -> None:
+def render_result(result: dict, run_id: str | None = None, reference: dict | None = None,
+                  original_actions: Callable[[], None] | None = None,
+                  on_latest_validation: Callable[[dict, dict | None], None] | None = None) -> None:
+    def original() -> None:
+        if original_actions:
+            original_actions()
+        _render_original_result(result, run_id, reference)
+
     if run_id and reference:
         from .case360_sql_revisions import render_versions
 
-        render_versions(result, run_id, reference,
-                        lambda: _render_original_result(result, run_id, reference))
+        render_versions(result, run_id, reference, original, on_latest_validation)
     else:
-        _render_original_result(result, run_id, reference)
+        original()
 
 
 def current_dry_run_status(result: dict) -> str:
@@ -111,6 +118,83 @@ def current_dry_run_status(result: dict) -> str:
     ) else "Needs attention — see Checks"
 
 
+def verified_saved_review(record: dict, run_id: str, package: dict, reference: dict) -> str:
+    sql_hash = hashlib.sha256(package["package"]["cohort"]["sql"].encode()).hexdigest()
+    if (record.get("schema") != "case360_saved_sql_review/1"
+            or record.get("method") != "local_saved_checks"
+            or record.get("run_id") != run_id or record.get("sql_sha256") != sql_hash
+            or record.get("source_artifact_sha256") != reference["sha256"]
+            or record.get("package_sha256") != package["package_sha256"]):
+        raise ValueError("The saved review belongs to a different SQL version.")
+    return sql_hash
+
+
+def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
+    """Show the local verdict for the exact original package that stopped in review."""
+    package = result["packages"][-1]
+    client = session.client()
+    if "review_saved_sql" not in getattr(client, "capabilities", ()):
+        return
+    panel = ui.column().classes("w-full gap-2")
+
+    async def load() -> None:
+        panel.clear()
+        with panel:
+            message = ui.label("Checking the saved SQL and its evidence…").props("role=status")
+        try:
+            saved = await client.request("review_saved_sql", {
+                "artifact_sha256": reference["sha256"], "package_sha256": package["package_sha256"],
+            }, run_id=run_id)
+            record = await client.artifact(run_id, saved["artifact"])
+            sql_hash = verified_saved_review(record, run_id, package, reference)
+        except (RuntimeError, ValueError, OSError, TimeoutError) as error:
+            message.text = "Could not verify the saved SQL review. " + str(error)
+            with panel:
+                ui.button("Retry saved checks", on_click=load)
+            return
+        message.text = ("Saved SQL review · Hold" if record["status"] == "HOLD"
+                        else "Saved SQL review · Saved study checks passed")
+        message.classes("text-lg font-semibold")
+        with panel:
+            rows = record["requirements"]
+            tested = sum(r["status"] == "saved study checks passed" for r in rows)
+            failed = sum(r["status"] == "failed check" for r in rows)
+            ui.label(f"SQL version {package['version']} · {len(rows)} requirements. "
+                     f"{tested} passed their saved study checks, {failed} failed a check "
+                     f"and {len(rows)-tested-failed} need more evidence.")
+            register = record["cohort_register"]
+            if record["study_list"] and register["parameters"] and register["valid"]:
+                ui.label("The attached study list is registered for this SQL.")
+            if record["prior_reviews_for_package"] == 0:
+                ui.label("These findings come from local checks. "
+                         "The independent model review is pending.")
+            if discovery := record.get("reviewer_discovery"):
+                ui.label(f"Recovered {discovery['observations']} observations from "
+                         f"{discovery['completed_rounds']} rounds of reviewer searches.")
+            for output in record["outputs"]:
+                if output["all_null_fields"]:
+                    ui.label(f"{output['id']} returns NULL in every checked branch for "
+                             + ", ".join(output["all_null_fields"]) + ".")
+            with ui.expansion("Review findings and evidence").classes("w-full"):
+                ui.label(f"Cohort SQL SHA-256 {sql_hash}")
+                for output in record["outputs"]:
+                    ui.label(output["id"]).classes("font-semibold")
+                    ui.label(f"{output['referenced_columns_checked']} column references checked. "
+                             f"Saved BigQuery dry run: {output['saved_dry_run']}.")
+                for row in rows:
+                    ui.label(f"{row['id']} · {row['status']}").classes("font-semibold")
+                    ui.label(row["statement"])
+                    if row["linked_outputs"]:
+                        ui.label("Related outputs: " + ", ".join(row["linked_outputs"]))
+                    if row["failed_checks"]:
+                        ui.label("Failed checks: " + ", ".join(row["failed_checks"]))
+                ui.button("Download saved review", on_click=lambda: ui.download(
+                    json.dumps(record, indent=2).encode(), "saved-sql-review.json",
+                    media_type="application/json"))
+
+    ui.timer(0, load, once=True)
+
+
 def _render_original_result(result: dict, run_id: str | None, reference: dict | None) -> None:
     if not result.get("execution_status"):
         ui.label("This request does not have an analysis result yet.")
@@ -122,6 +206,9 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
     ui.label("Experimental draft for human review. Compilation is not approval.")
     if result.get("stop_reason"):
         ui.label("Stopped: " + str(result["stop_reason"]))
+    if (run_id and reference and result.get("packages")
+            and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
+        render_saved_sql_review(result, run_id, reference)
     if result.get("mode", "synthetic").startswith("synthetic"):
         ui.label("Synthetic evidence and responses.")
     ui.label("Judge evaluation has not been run.")

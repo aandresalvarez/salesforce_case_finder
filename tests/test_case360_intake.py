@@ -198,8 +198,134 @@ def test_failed_save_cannot_start_analysis(render, monkeypatch):
     asyncio.run(check())
 
 
+def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, monkeypatch):
+    class LocalConfirmation(IntakeClient):
+        capabilities = ("local_scope_confirmation",)
+        confirmed = False
+
+        def view(self):
+            return {**super().view(), "confirmed": self.confirmed}
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "confirm_contract":
+                assert self.prepared and params["contract_sha256"] == self.view()["contract_sha256"]
+                self.confirmed = True
+                self.state["confirmed"] = {"snapshot_sha256": "f" * 64}
+            return await super().request(method, params, **kwargs)
+
+    client = LocalConfirmation(analyzed=True)
+    client.state["questions"][0].update(answer="Use the admission date.", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "Saved clarification answers" in tree.text
+            monkeypatch.setattr(
+                flow, "configured_cap", lambda: pytest.fail("Paid policy used for confirmation")
+            )
+            press(tree, "Confirm scope only")
+            await asyncio.sleep(0)
+            await restore()
+            assert "Start SQL author" in tree.button_labels()
+            assert "Confirm scope only" not in tree.button_labels()
+            assert not any(f._props.get("label") == "Your answer" for f in tree.of_type("Textarea"))
+            assert "Scope confirmed and ready for the SQL author." in tree.text
+        assert client.state["questions"][0]["answer"] == "Use the admission date."
+        assert [p["action"] for m, p in client.calls if m == "prepare_intake"] == ["build"]
+        assert sum(m == "confirm_contract" for m, _ in client.calls) == 1
+        assert not any(m in {"probe_run", "authorize_run", "start_run"} or
+                       (m == "intake_update" and p["action"] == "answer") for m, p in client.calls)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("check_state", ["passed", "missing", "different_sql", "invalid"])
+def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
+        render, monkeypatch, check_state):
+    from hashlib import sha256
+
+    class RevisionClient(IntakeClient):
+        capabilities = ("rebuild_saved_sql", "local_scope_confirmation")
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.parent = {"artifact_id": "result", "sha256": "a" * 64}
+            self.index = {"artifact_id": "revisions", "sha256": "b" * 64}
+            self.checks = {"artifact_id": "checks", "sha256": "d" * 64}
+            self.sql = "SELECT 'source'"
+            self.sql_hash = sha256(self.sql.encode()).hexdigest()
+
+        def view(self):
+            return {**super().view(), "confirmed": True, "artifact": self.parent,
+                    "sql_revisions_artifact": self.index,
+                    "sql_validations_artifact": self.checks if check_state != "missing" else None}
+
+        async def artifact(self, run_id, reference):
+            if reference == self.index:
+                record = {"schema": "case360_sql_review_revision/1", "revision": 1,
+                          "sql": self.sql, "sql_sha256": self.sql_hash, "run_id": run_id,
+                          "execution_status": "NOT_EXECUTED", "dry_run_status": "NOT_RUN",
+                          "inherited_validation": False, "parent": {
+                              "artifact_sha256": self.parent["sha256"], "package_sha256": "c" * 64}}
+                return {"schema": "case360_sql_review_history/1", "records": [record]}
+            if reference == self.checks:
+                configuration = {"dryRun": True, "query": {"query": self.sql}}
+                item = {"sql_sha256": self.sql_hash, "status": "PASS", "http_status": 200,
+                        "request": {"configuration": configuration},
+                        "response": {"configuration": {"dryRun": True}, "statistics": {"n": 1}}}
+                if check_state == "invalid":
+                    item["response"] = {}
+                return {"schema": "case360_sql_validation_history/1", "records": [{
+                    "run_id": run_id, "revision": 1, "sequence": 1, "results": [item],
+                    "sql_sha256": "e" * 64 if check_state == "different_sql" else self.sql_hash,
+                    "status": "PASS", "executed_queries": 0, "clinical_approval": False}]}
+            result = await super().artifact(run_id, reference)
+            if reference == self.parent:
+                result.update(packages=[{"package_sha256": "c" * 64}], execution_status="FAILED",
+                              stop_reason="EXTERNAL_INPUT_NOT_IN_CONTRACT:codes")
+            return result
+
+    client = RevisionClient(analyzed=True)
+    client.state["confirmed"] = {"snapshot_sha256": "f" * 64}
+    client.state["questions"][0].update(answer="Use the admission date.", status="answered")
+    detail_views = []
+    monkeypatch.setattr(flow, "render_result", lambda *args: detail_views.append(args))
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "V2 is the current SQL draft." in tree.text
+            assert "outside the confirmed scope" not in tree.text
+            assert "Continue saved review" not in tree.button_labels()
+            assert "Continue the V1 review" not in tree.button_labels()
+            expected = {"passed": "BigQuery dry run passed.", "missing": "No matching BigQuery",
+                        "different_sql": "No matching BigQuery", "invalid": "could not be verified"}
+            assert expected[check_state] in tree.text
+            assert ("dry run passed" in tree.text) == (check_state == "passed")
+            original_actions = detail_views[-1][3]
+            original_actions()
+            assert "Continue the V1 review" in tree.button_labels()
+            press(tree, "Prepare a new draft from V2")
+            await asyncio.sleep(0)
+            await restore()
+            assert "Start SQL author" in tree.button_labels()
+        selections = [p["saved_sql"] for m, p in client.calls if m == "prepare_intake"]
+        assert selections == [{"revision": 1, "sha256": client.index["sha256"]}]
+        assert client.state["questions"][0]["answer"] == "Use the admission date."
+        assert not any(m in {"intake_update", "probe_run", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("verified", [True, False])
-def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, verified):
+@pytest.mark.parametrize("draft_interrupted", [True, False])
+def test_saved_sql_continues_only_from_verified_checkpoint(
+        render, monkeypatch, verified, draft_interrupted):
+    action = "Continue drafting SQL" if draft_interrupted else "Continue saved review"
+
     class SavedReviewClient(IntakeClient):
         resumed = False
 
@@ -221,14 +347,17 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
             if method == "get_run" and self.resumed:
                 assert "Analysis in progress" in tree.text
                 assert "Saved SQL" not in tree.text
-                assert "Continue saved review" not in tree.button_labels()
+                assert action not in tree.button_labels()
             return await super().request(method, params, **kwargs)
 
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
+                cut = draft_interrupted and not self.resumed
                 result.update(execution_status=self.view()["execution_status"],
-                              packages=[{"sql": "saved synthetic SQL"}],
+                              packages=[] if cut else [{"sql": "saved synthetic SQL"}],
+                              ledger=[{"phase": "generate", "billing_model": "gemini-4-neon",
+                                       "finish": "MAX_TOKENS"}] if cut else [],
                               scope_confirmation_required=False)
             return result
 
@@ -243,8 +372,8 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
         monkeypatch.setattr(flow.asyncio, "sleep", lambda _: real_sleep(0))
         with tree.client:
             await restore()
-            assert "Continue saved review" in tree.button_labels()
-            press(tree, "Continue saved review")
+            assert action in tree.button_labels()
+            press(tree, action)
             for _ in range(5):
                 await real_sleep(0)
             assert client.resumed is verified
@@ -252,12 +381,16 @@ def test_saved_sql_continues_only_from_verified_checkpoint(render, monkeypatch, 
             assert not any(m in {"prepare_intake", "authorize_run", "start_run"}
                            for m, _ in client.calls)
             if verified:
-                assert "Continue saved review" not in tree.button_labels()
+                assert action not in tree.button_labels()
                 assert [p for m, p in client.calls if m == "resume_run"] == [
                     {"checkpoint_sha256": "c" * 64}
                 ]
             else:
                 assert "could not be verified" in tree.text
+                if draft_interrupted:
+                    assert "saved work and recorded charges are available in history" in tree.text
+                else:
+                    assert "Open saved SQL and study decisions to review the draft" in tree.text
                 assert not any(m == "resume_run" for m, _ in client.calls)
 
     asyncio.run(check())
@@ -478,3 +611,24 @@ def test_recovered_advice_can_be_answered_and_continued_without_another_intake_a
         assert [p['cap_usd'] for m, p in client.calls if m == 'authorize_run'] == [49]
 
     asyncio.run(check())
+
+def test_source_recovery_button_requires_an_interrupted_document_phase():
+    from casefinder.ui.case360_intake import interrupted_source_review
+
+    cut = {"execution_status": "FAILED", "ledger": [{"phase": "intake-source-decision"}]}
+    assert interrupted_source_review(cut)
+    pending = {"pending_phases": ["intake-source-decision"]}
+    assert interrupted_source_review({"execution_status": "FAILED", "source_charge_check": pending})
+    assert not interrupted_source_review({**cut, "execution_status": "COMPLETED"})
+    reviewed = {**cut, "intake_source_review": {"working_notes": "saved"}}
+    assert not interrupted_source_review(reviewed)
+    assert not interrupted_source_review({**cut, "ledger": [{"phase": "generate"}]})
+def test_blocked_draft_status_explains_undeclared_category_inputs():
+    from casefinder.ui.case360_intake import interrupted_sql_status
+
+    assert "outside the confirmed scope" in interrupted_sql_status(
+        {"stop_reason": "Package violates shared contract: EXTERNAL_INPUT_NOT_IN_CONTRACT:codes"}
+    )
+    assert "interrupted" in interrupted_sql_status({"stop_reason": "Transport error"})
+
+

@@ -15,7 +15,7 @@ ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
 def render_history(on_clear: Callable[[], None] | None = None) -> None:
     ui.label("Local history").classes("cf-h2")
-    status = ui.label("Refresh history to inspect saved work.")
+    status = ui.label("Loading saved requests…")
     selection = ui.select({}, multiple=True, value=[], label="Saved requests").classes("w-full")
     all_runs = ui.checkbox("All local history", value=False)
     resources = ui.checkbox("Also remove unused imported resources", value=False)
@@ -29,7 +29,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         try:
             rows[:] = await session.history(session.client())
             selection.options = {
-                r["run_id"]: (f"{r.get('created_at', '')} · revision {r['revision']} · "
+                r["run_id"]: ((r.get("request_title") or "Saved request") + " · "
+                              + f"{r.get('created_at', '')} · revision {r['revision']} · "
                               f"{r['execution_status']} · {r['run_id']}") for r in rows}
             selection.value = [value for value in selection.value if value in selection.options]
             selection.update()
@@ -55,7 +56,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             view = await c.request("get_run", run_id=run_id)
             result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
             with panel:
-                ui.label(f"Execution: {view['execution_status']} · Quality: HOLD")
+                if not view.get("sql_revisions_artifact"):
+                    ui.label(f"Execution: {view['execution_status']}")
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
                 if result and view.get("conversation"):
@@ -90,8 +92,10 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return
-                ui.label('Verified checkpoint. Previously generated SQL and '
-                         'recorded charges will be reused.')
+                ui.label("Verified checkpoint. Continue from the saved author response."
+                         if proof.get("resumes_author_cursor") else
+                         "Verified checkpoint. Previously generated SQL and recorded charges "
+                         "will be reused.")
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))
@@ -107,7 +111,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 status.text = "Resuming: " + view["phase"]
                 await asyncio.sleep(0.25)
                 view = await c.request("get_run", run_id=run_id)
-            status.text = "Execution: " + view["execution_status"] + " · Quality: HOLD"
+            status.text = "Execution: " + view["execution_status"]
             await refresh()
         except ERRORS as error:
             status.text = str(error)
@@ -196,3 +200,4 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         ui.button("Open selected request", on_click=inspect)
         ui.button("Stop selected work", on_click=stop_selected)
         ui.button("Clean data", on_click=preview_cleanup)
+    ui.timer(0, refresh, once=True)
