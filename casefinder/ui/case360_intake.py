@@ -846,6 +846,7 @@ def render(*, run_id: str | None = None) -> None:
                     "Continue from verified saved progress within the remaining request budget. "
                     "Completed work will be reused; SQL will not be executed."
                 ).classes("c360-detail-note")
+                ui.link("Open saved SQL and study decisions", "/case360/review")
                 ui.button("Continue saved review", on_click=continue_review).props(
                     "unelevated no-caps"
                 )
@@ -917,8 +918,11 @@ def render(*, run_id: str | None = None) -> None:
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if not proof.get("can_resume"):
                 status.text = (
-                    "Saved progress could not be verified for continuation. "
-                    "Your SQL, answers and recorded charges remain in history."
+                    "Automatic continuation is unavailable for this checkpoint. "
+                    "Open saved SQL and study decisions to review the draft."
+                    if model["result"] and model["result"].get("packages")
+                    else "Automatic continuation is unavailable for this checkpoint. "
+                    "Your saved work and recorded charges are available in history."
                 )
                 return
             view = await c.client.request(
