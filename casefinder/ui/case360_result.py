@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import zipfile
+from collections.abc import Callable
 
 from nicegui import ui
 
@@ -74,14 +75,20 @@ def _json(value: object) -> None:
     render_json(value)
 
 
-def render_result(result: dict, run_id: str | None = None, reference: dict | None = None) -> None:
+def render_result(result: dict, run_id: str | None = None, reference: dict | None = None,
+                  original_actions: Callable[[], None] | None = None,
+                  on_latest_validation: Callable[[dict, dict | None], None] | None = None) -> None:
+    def original() -> None:
+        if original_actions:
+            original_actions()
+        _render_original_result(result, run_id, reference)
+
     if run_id and reference:
         from .case360_sql_revisions import render_versions
 
-        render_versions(result, run_id, reference,
-                        lambda: _render_original_result(result, run_id, reference))
+        render_versions(result, run_id, reference, original, on_latest_validation)
     else:
-        _render_original_result(result, run_id, reference)
+        original()
 
 
 def current_dry_run_status(result: dict) -> str:

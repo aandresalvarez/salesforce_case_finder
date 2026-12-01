@@ -241,7 +241,9 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
     asyncio.run(check())
 
 
-def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(render, monkeypatch):
+@pytest.mark.parametrize("check_state", ["passed", "missing", "different_sql", "invalid"])
+def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
+        render, monkeypatch, check_state):
     from hashlib import sha256
 
     class RevisionClient(IntakeClient):
@@ -250,35 +252,62 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(re
             super().__init__(**kwargs)
             self.parent = {"artifact_id": "result", "sha256": "a" * 64}
             self.index = {"artifact_id": "revisions", "sha256": "b" * 64}
+            self.checks = {"artifact_id": "checks", "sha256": "d" * 64}
+            self.sql = "SELECT 'source'"
+            self.sql_hash = sha256(self.sql.encode()).hexdigest()
 
         def view(self):
             return {**super().view(), "confirmed": True, "artifact": self.parent,
-                    "sql_revisions_artifact": self.index}
+                    "sql_revisions_artifact": self.index,
+                    "sql_validations_artifact": self.checks if check_state != "missing" else None}
 
         async def artifact(self, run_id, reference):
             if reference == self.index:
-                sql = "SELECT 'source'"
                 record = {"schema": "case360_sql_review_revision/1", "revision": 1,
-                          "sql": sql, "sql_sha256": sha256(sql.encode()).hexdigest(),
+                          "sql": self.sql, "sql_sha256": self.sql_hash, "run_id": run_id,
                           "execution_status": "NOT_EXECUTED", "dry_run_status": "NOT_RUN",
                           "inherited_validation": False, "parent": {
                               "artifact_sha256": self.parent["sha256"], "package_sha256": "c" * 64}}
                 return {"schema": "case360_sql_review_history/1", "records": [record]}
+            if reference == self.checks:
+                configuration = {"dryRun": True, "query": {"query": self.sql}}
+                item = {"sql_sha256": self.sql_hash, "status": "PASS", "http_status": 200,
+                        "request": {"configuration": configuration},
+                        "response": {"configuration": {"dryRun": True}, "statistics": {"n": 1}}}
+                if check_state == "invalid":
+                    item["response"] = {}
+                return {"schema": "case360_sql_validation_history/1", "records": [{
+                    "run_id": run_id, "revision": 1, "sequence": 1, "results": [item],
+                    "sql_sha256": "e" * 64 if check_state == "different_sql" else self.sql_hash,
+                    "status": "PASS", "executed_queries": 0, "clinical_approval": False}]}
             result = await super().artifact(run_id, reference)
             if reference == self.parent:
-                result.update(packages=[{"package_sha256": "c" * 64}])
+                result.update(packages=[{"package_sha256": "c" * 64}], execution_status="FAILED",
+                              stop_reason="EXTERNAL_INPUT_NOT_IN_CONTRACT:codes")
             return result
 
     client = RevisionClient(analyzed=True)
     client.state["confirmed"] = {"snapshot_sha256": "f" * 64}
     client.state["questions"][0].update(answer="Use the admission date.", status="answered")
-    monkeypatch.setattr(flow, "render_result", lambda *args: None)
+    detail_views = []
+    monkeypatch.setattr(flow, "render_result", lambda *args: detail_views.append(args))
     tree, restore = setup(render, monkeypatch, client)
 
     async def check():
         monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
         with tree.client:
             await restore()
+            assert "V2 is the current SQL draft." in tree.text
+            assert "outside the confirmed scope" not in tree.text
+            assert "Continue saved review" not in tree.button_labels()
+            assert "Continue the V1 review" not in tree.button_labels()
+            expected = {"passed": "BigQuery dry run passed.", "missing": "No matching BigQuery",
+                        "different_sql": "No matching BigQuery", "invalid": "could not be verified"}
+            assert expected[check_state] in tree.text
+            assert ("dry run passed" in tree.text) == (check_state == "passed")
+            original_actions = detail_views[-1][3]
+            original_actions()
+            assert "Continue the V1 review" in tree.button_labels()
             press(tree, "Prepare a new draft from V2")
             await asyncio.sleep(0)
             await restore()
@@ -358,6 +387,10 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                 ]
             else:
                 assert "could not be verified" in tree.text
+                if draft_interrupted:
+                    assert "saved work and recorded charges are available in history" in tree.text
+                else:
+                    assert "Open saved SQL and study decisions to review the draft" in tree.text
                 assert not any(m == "resume_run" for m, _ in client.calls)
 
     asyncio.run(check())

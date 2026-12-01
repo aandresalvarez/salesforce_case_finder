@@ -65,7 +65,8 @@ def matching_validation(record: dict, history: dict | None) -> dict | None:
 
 def render_revision(record: dict, run_id: str | None = None,
                     validation_history: dict | None = None, *, review: dict | None = None,
-                    active_list: str | None = None, review_error: str | None = None) -> None:
+                    active_list: str | None = None, review_error: str | None = None,
+                    on_validation: Callable[[dict, dict | None], None] | None = None) -> None:
     ui.label(record["label"]).classes("cf-h2")
     history = {"value": validation_history}
 
@@ -115,6 +116,8 @@ def render_revision(record: dict, run_id: str | None = None,
                 "revision": record["revision"], "sql_sha256": record["sql_sha256"]},
                 run_id=run_id)
             history["value"] = await client.artifact(run_id, saved["artifact"])
+            if on_validation:
+                on_validation(record, matching_validation(record, history["value"]))
             checks.refresh()
             action_status.text = "Dry-run result saved for this version."
         except (RuntimeError, ValueError, OSError, TimeoutError) as error:
@@ -215,8 +218,10 @@ def render_membership_questions(check: dict, submit) -> None:
     button = ui.button("Save decision and continue", on_click=save).props("unelevated no-caps")
 
 
-def render_versions(result: dict, run_id: str, reference: dict,
-                    original: Callable[[], None]) -> None:
+def render_versions(
+    result: dict, run_id: str, reference: dict, original: Callable[[], None],
+    on_latest_validation: Callable[[dict, dict | None], None] | None = None,
+) -> None:
     host = ui.column().classes("w-full")
 
     async def load() -> None:
@@ -240,6 +245,8 @@ def render_versions(result: dict, run_id: str, reference: dict,
                     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
                         review_errors[record["revision"]] = str(error)
             version = records[-1]["revision"] if records else 0
+            if records and on_latest_validation:
+                on_latest_validation(records[-1], matching_validation(records[-1], validations))
             params = {"revision": version, "artifact_sha256": reference["sha256"],
                       "token": None, "answers": []}
             check = {"status": "none"}
@@ -300,9 +307,11 @@ def render_versions(result: dict, run_id: str, reference: dict,
                                       if p["package_sha256"] == record["parent"]["package_sha256"])
                         render_study_list(client, run_id, reference, parent, record, version, load)
                         review, active_list = reviews.get(record["revision"], (None, None))
+                        on_validation = on_latest_validation if selected.value == version else None
                         render_revision(record, run_id, validations, review=review,
                                         active_list=active_list,
-                                        review_error=review_errors.get(record["revision"]))
+                                        review_error=review_errors.get(record["revision"]),
+                                        on_validation=on_validation)
             selected.on_value_change(show)
             show()
     with host:

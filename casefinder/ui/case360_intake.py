@@ -26,6 +26,7 @@ from .case360_conversation import (
 )
 from .case360_details import render_json
 from .case360_result import render_result
+from .case360_sql_revisions import matching_validation, verified_revisions
 
 ERROR_TEXT = {
     "INTAKE_FROZEN": "This revision is ready to start. Retry to continue its saved inputs.",
@@ -62,6 +63,17 @@ def interrupted_sql_status(result: dict) -> str:
         return ("The original draft needs a correction. It uses input values outside the "
                 "confirmed scope. Review the study questions and saved SQL below.")
     return "The SQL draft is saved. Its validation or review was interrupted."
+
+
+def current_revision_status(record: dict, validation: dict | None) -> str:
+    version = record["revision"] + 1
+    if validation is None:
+        check = "No matching BigQuery dry run is saved."
+    elif validation["status"] == "PASS":
+        check = "BigQuery dry run passed."
+    else:
+        check = "The BigQuery dry run needs attention."
+    return f"V{version} is the current SQL draft. {check}"
 
 
 def render(*, run_id: str | None = None) -> None:
@@ -820,6 +832,25 @@ def render(*, run_id: str | None = None) -> None:
             render_sources(result)
         recovery.clear()
         interrupted = result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+        index = view.get("sql_revisions_artifact")
+        latest = None
+        revision_notice = None
+        if index:
+            try:
+                records = verified_revisions(await c.client.artifact(c.run_id, index),
+                                             result, view["artifact"])
+                if records:
+                    latest = records[-1]
+                    checks = view.get("sql_validations_artifact")
+                    history = await c.client.artifact(c.run_id, checks) if checks else None
+                    revision_notice = current_revision_status(
+                        latest, matching_validation(latest, history))
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+                revision_notice = (
+                    f"V{latest['revision'] + 1} is the current SQL draft. "
+                    "Its saved dry run could not be verified." if latest else
+                    "The current SQL version could not be verified. Open the saved versions below."
+                )
         draft_cut = interrupted and not result.get("packages") and any(
             row.get("phase") == "generate" and row.get("billing_model") == "gemini-4-neon"
             and row.get("finish") in {"MAX_TOKENS", "CONTINUATION"}
@@ -839,38 +870,42 @@ def render(*, run_id: str | None = None) -> None:
                 ui.label("Your attachments and answers are saved. Choose Continue reading sources "
                          "to check the last response and its charge. An unconfirmed charge stays "
                          "reserved. The beta can resume a verified reading checkpoint.")
-        if result.get("packages") and interrupted:
-            with recovery, ui.column().classes("c360-card"):
-                ui.label("Your SQL and completed checks are saved").classes("c360-card-title")
+        def original_recovery() -> None:
+            with ui.column().classes("c360-card"):
+                ui.label("Original SQL draft (V1)" if revision_notice else
+                         "Your SQL and completed checks are saved").classes("c360-card-title")
                 ui.label(
                     "Continue from verified saved progress within the remaining request budget. "
                     "Completed work will be reused; SQL will not be executed."
                 ).classes("c360-detail-note")
                 ui.link("Open saved SQL and study decisions", "/case360/review")
-                ui.button("Continue saved review", on_click=continue_review).props(
+                ui.button("Continue the V1 review" if revision_notice else "Continue saved review",
+                          on_click=continue_review).props(
                     "unelevated no-caps"
                 )
+        can_resume_original = bool(result.get("packages")) and interrupted
+        if can_resume_original and not revision_notice:
+            with recovery:
+                original_recovery()
+
+        def update_revision_status(record: dict, validation: dict | None) -> None:
+            if model["result"] is result:
+                status.text = current_revision_status(record, validation)
+
         output.clear()
         with output:
             if c.state.get("review_scope_handoff") and view.get("phase") != "PREPARED":
                 ui.button("Build from the saved SQL and study decision",
                           on_click=lambda: launch("build")).props("unelevated no-caps")
-            elif (view.get("sql_revisions_artifact") and c.state.get("confirmed")
+            elif (latest and c.state.get("confirmed")
                   and view.get("phase") != "PREPARED"
                   and "rebuild_saved_sql" in getattr(c.client, "capabilities", ())):
-                from .case360_sql_revisions import verified_revisions
-
-                index = view["sql_revisions_artifact"]
-                records = verified_revisions(
-                    await c.client.artifact(c.run_id, index), result, view["artifact"]
-                )
-                if records:
-                    revision = records[-1]["revision"]
-                    selection = {"revision": revision, "sha256": index["sha256"]}
-                    ui.button(
-                        f"Prepare a new draft from V{revision + 1}",
-                        on_click=lambda: launch("build", confirm_only=True, saved_sql=selection),
-                    ).props("unelevated no-caps")
+                revision = latest["revision"]
+                selection = {"revision": revision, "sha256": index["sha256"]}
+                ui.button(
+                    f"Prepare a new draft from V{revision + 1}",
+                    on_click=lambda: launch("build", confirm_only=True, saved_sql=selection),
+                ).props("unelevated no-caps")
             recovered = (
                 result.get("execution_status") == "FAILED"
                 and not result.get("packages") and not draft_cut
@@ -884,9 +919,11 @@ def render(*, run_id: str | None = None) -> None:
                 ).classes("w-full"):
                     render_result(result, c.run_id, view["artifact"])
             elif result.get("packages") or result.get("execution_status") == "FAILED":
-                render_result(result, c.run_id, view["artifact"])
+                v1_actions = original_recovery if can_resume_original and revision_notice else None
+                render_result(result, c.run_id, view["artifact"], v1_actions,
+                              update_revision_status)
         redraw()
-        status.text = (
+        status.text = revision_notice or (
             (("Questions and scope recovered. " if c.state.get("scope_recovery")
               else "Suggestions recovered. ")
              + "Answer the questions and confirm the scope to continue.")
@@ -917,12 +954,13 @@ def render(*, run_id: str | None = None) -> None:
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if not proof.get("can_resume"):
-                status.text = (
-                    "Automatic continuation is unavailable for this checkpoint. "
+                next_step = (
                     "Open saved SQL and study decisions to review the draft."
                     if model["result"] and model["result"].get("packages")
-                    else "Automatic continuation is unavailable for this checkpoint. "
-                    "Your saved work and recorded charges are available in history."
+                    else "Your saved work and recorded charges are available in history."
+                )
+                status.text = (
+                    f"Saved progress could not be verified for automatic continuation. {next_step}"
                 )
                 return
             view = await c.client.request(
