@@ -67,6 +67,8 @@ def progress_text(item: dict) -> str:
     if kind == "review_progress":
         verb = {"restore_report": "Restoring saved assessments", "check": "Checking findings",
                 "assess": "Reviewing requirements"}.get(item.get("step"), "Reviewing requirements")
+        if item.get("step") == "check" and item.get("batch_number"):
+            verb = f"Checking findings (group {item['batch_number']} of {item['batch_count']})"
         return verb + " · " + ", ".join(item.get("requirement_ids", []))
     if kind == "stage":
         return PHASES.get(item.get("stage"), "Processing the request")
