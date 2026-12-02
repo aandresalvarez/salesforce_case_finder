@@ -799,7 +799,17 @@ def render(*, run_id: str | None = None) -> None:
                 ui.label(
                     "Analysis in progress. Saved SQL and completed work remain in history."
                 ).classes("c360-detail-note")
+        visible_draft = None
         while view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}:
+            reference = view.get("artifact")
+            if view.get("draft_available") and reference and reference["sha256"] != visible_draft:
+                draft = await c.client.artifact(c.run_id, reference)
+                if draft.get("packages"):
+                    output.clear()
+                    with output:
+                        ui.label("First SQL draft · review in progress")
+                        ui.code(draft["packages"][0]["package"]["cohort"]["sql"], language="sql")
+                visible_draft = reference["sha256"]
             progress = view.get("progress", [])
             status.text = progress_text(progress[-1]) if progress else "Starting analysis…"
             activity.clear()
