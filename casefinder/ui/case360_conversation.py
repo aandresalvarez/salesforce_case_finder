@@ -64,6 +64,10 @@ def active_request(value: str | None = None, *, save: bool = False) -> str | Non
 
 def progress_text(item: dict) -> str:
     kind = item.get("kind")
+    if kind == "review_progress":
+        verb = {"restore_report": "Restoring saved assessments", "check": "Checking findings",
+                "assess": "Reviewing requirements"}.get(item.get("step"), "Reviewing requirements")
+        return verb + " · " + ", ".join(item.get("requirement_ids", []))
     if kind == "stage":
         return PHASES.get(item.get("stage"), "Processing the request")
     if kind == "model":

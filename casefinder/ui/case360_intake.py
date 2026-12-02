@@ -836,6 +836,12 @@ def render(*, run_id: str | None = None) -> None:
             await asyncio.sleep(0.7)
             view = await c.client.request("get_run", run_id=c.run_id)
         model["view"] = view
+        latest_review = next((item for item in reversed(view.get("progress", []))
+                              if item.get("kind") == "review_progress"), None)
+        if latest_review:
+            activity.clear()
+            with activity:
+                ui.label("Last saved review step · " + progress_text(latest_review))
         if view.get("phase") == "PREPARED" and view.get("confirmed") and c.state.get("confirmed"):
             model["result"] = None
             output.clear()

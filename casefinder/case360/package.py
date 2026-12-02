@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -68,6 +69,48 @@ def _retained_history(old: dict) -> Path:
     raise ValueError("The previous release's history location could not be verified.")
 
 
+def _carry_sources(old: dict, old_location: Path, target: Path) -> dict:
+    snapshot = old.get("source_profile")
+    if not snapshot:
+        return {}
+    if not re.fullmatch(r"[a-f0-9]{64}", snapshot):
+        raise ValueError("Invalid saved source snapshot.")
+    source = Path(old["resource_root"])
+    if source != old_location / "resources" or source != source.resolve():
+        raise ValueError("Cannot verify the previous release's source directory.")
+    history = old.get("precedent_snapshot")
+    paths = [snapshot, "vertex_serving_route_verification.json"]
+    if history:
+        if not re.fullmatch(r"history/[a-zA-Z0-9_-]+\.sqlite", history):
+            raise ValueError("Invalid saved history location.")
+        paths.append(history)
+    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if target != target.resolve():
+        raise ValueError("Invalid new source directory.")
+    for name in paths:
+        src, dest = source / name, target / name
+        if src != src.resolve() or dest != dest.resolve():
+            raise ValueError("Cannot migrate a linked source.")
+        if not src.exists():
+            if name != "vertex_serving_route_verification.json":
+                raise ValueError("Saved source is unavailable: " + name)
+            continue
+        if src.is_dir() and any(p.is_symlink() for p in src.rglob("*")):
+            raise ValueError("Source snapshot contains links.")
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+                staged = Path(staging) / "source"
+                if src.is_dir():
+                    shutil.copytree(src, staged)
+                else:
+                    shutil.copy2(src, staged)
+                staged.rename(dest)
+    return {k: old[k] for k in ("source_profile", "cohort_ontology_mode",
+            "historical_condition", "precedent_snapshot", "history_setup",
+            "setup_access", "setup_reauth") if k in old}
+
+
 def context_for(root: Path, manifest: dict) -> Path:
     root = root.resolve(strict=True)
     location = data_root() / "installations" / manifest["release_id"]
@@ -95,6 +138,7 @@ def context_for(root: Path, manifest: dict) -> Path:
                 )
                 if key in old
             }
+            previous.update(_carry_sources(old, old_context.parent, location / "resources"))
     build = root / "build.json"
     value = {
         **previous,

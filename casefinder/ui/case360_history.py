@@ -58,6 +58,11 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             with panel:
                 if not view.get("sql_revisions_artifact"):
                     ui.label(f"Execution: {view['execution_status']}")
+                latest_review = next((item for item in reversed(view.get("progress", []))
+                                      if item.get("kind") == "review_progress"), None)
+                if latest_review:
+                    from .case360_conversation import progress_text
+                    ui.label("Last saved review step · " + progress_text(latest_review))
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
                 if result and view.get("conversation"):
