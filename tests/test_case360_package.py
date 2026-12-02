@@ -123,3 +123,33 @@ def test_first_packaged_version_is_available_for_rollback(tmp_path, monkeypatch)
     release(original)
     package.context_for(original, package.verify(original))
     assert package.installed() == [original]
+
+
+def test_update_preserves_verified_review_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path / "private"))
+    first = tmp_path / "first"
+    old = package.install(first, release(first))
+    package.activate(old)
+    context = package.context_for(old, package.verify(old))
+    saved = json.loads(context.read_bytes())
+    source = Path(saved["resource_root"])
+    snapshot = "a" * 64
+    history = "history/development.sqlite"
+    for name, content in [(snapshot + "/index", b"snapshot"), (history, b"examples"),
+                          ("vertex_serving_route_verification.json", b"route")]:
+        f = source / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(content)
+    saved.update(source_profile=snapshot, historical_condition="history_enriched",
+                 cohort_ontology_mode="guided_v2", precedent_snapshot=history)
+    context.write_text(json.dumps(saved))
+    second = tmp_path / "second"
+    new = package.install(second, release(second, "synthetic-v2"))
+    new_context = json.loads(package.context_for(new, package.verify(new)).read_bytes())
+    for key in ("source_profile", "historical_condition", "cohort_ontology_mode",
+                "precedent_snapshot", "runs_root", "authorization_policy"):
+        assert new_context[key] == saved[key]
+    new_source = Path(new_context["resource_root"])
+    assert new_source != source
+    for name in [snapshot + "/index", history, "vertex_serving_route_verification.json"]:
+        assert (new_source / name).read_bytes() == (source / name).read_bytes()
