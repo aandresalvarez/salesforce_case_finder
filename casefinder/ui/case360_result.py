@@ -165,6 +165,11 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             register = record["cohort_register"]
             if record["study_list"] and register["parameters"] and register["valid"]:
                 ui.label("The attached study list is registered for this SQL.")
+            for error in register.get("errors", []):
+                if error.startswith("EXTERNAL_INPUT_NOT_IN_CONTRACT:"):
+                    name = error.partition(":")[2]
+                    ui.label(f"Required study input is missing from the scope: {name}. "
+                             "Patient selection depends on this input.")
             if record["prior_reviews_for_package"] == 0:
                 ui.label("These findings come from local checks. "
                          "The independent model review is pending.")

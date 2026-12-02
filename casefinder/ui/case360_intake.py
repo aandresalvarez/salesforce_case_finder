@@ -446,6 +446,20 @@ def render(*, run_id: str | None = None) -> None:
             busy(model["busy"])
             return
         with questions:
+            historical = {
+                q["id"]: q for q in state.get("membership_answer_history", [])
+                if q.get("answer") and q.get("status") in ("answered", "not_applicable")
+                and all(current["id"] != q["id"] for current in state.get("questions", []))
+            }
+            if historical:
+                with ui.expansion(f"Previously answered · {len(historical)}").classes("c360-card w-full"):
+                    for q in historical.values():
+                        ui.label(researcher_text(q, fallback="Saved question"))
+                        ui.label(q["answer"])
+            if state.get("source_mapping_checks"):
+                with ui.expansion("Identifier checks for the SQL team").classes("c360-card w-full"):
+                    for check in state["source_mapping_checks"]:
+                        ui.label(check)
             if state.get("questions"):
                 with ui.column().classes("c360-card"):
                     needs_answer = any(q.get("status") == "pending" for q in state["questions"])
@@ -453,6 +467,8 @@ def render(*, run_id: str | None = None) -> None:
                         "Clarification questions" if needs_answer else "Saved clarification answers"
                     )
                     ui.label(heading).classes("c360-card-title")
+                    if any(q.get("blocking") and q.get("status") == "pending" for q in state["questions"]):
+                        ui.label("Answer the remaining required decisions to confirm the scope.")
                     if state.get("scope_recovery") and not state.get("analysis_stale"):
                         next_action = (
                             "Answer the open questions and review the scope below." if needs_answer
