@@ -29,6 +29,11 @@ from .case360_result import render_result
 from .case360_sql_revisions import matching_validation, verified_revisions
 
 ERROR_TEXT = {
+    "RUN_BUSY": "Work is still active. You can reopen this request to see its progress.",
+    "SOURCE_RECEIPT_PENDING": (
+        "The last document-reading request has no verified final receipt. Its charge stays "
+        "reserved. No new request was sent. Check again after the receipt is available."
+    ),
     "INTAKE_FROZEN": "This revision is ready to start. Retry to continue its saved inputs.",
     "UPLOAD_CAPACITY_REACHED": "This request has reached its attachment limit.",
     "INTAKE_REVISION_CHANGED": "This request changed in another view. Reopen it before editing.",
@@ -936,6 +941,8 @@ def render(*, run_id: str | None = None) -> None:
             else interrupted_sql_status(result)
             if result.get("packages") and interrupted
             else "Continue drafting from the saved response." if draft_cut
+            else ERROR_TEXT["SOURCE_RECEIPT_PENDING"]
+            if interrupted_source_review(result) and measured and measured.get("uncertain_reservation_usd", 0) > 0
             else "Continue reading sources to check saved progress."
             if interrupted_source_review(result)
             else "Analysis stopped. Saved sources and results remain available."

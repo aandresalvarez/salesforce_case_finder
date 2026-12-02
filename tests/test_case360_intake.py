@@ -632,3 +632,36 @@ def test_blocked_draft_status_explains_undeclared_category_inputs():
     assert "interrupted" in interrupted_sql_status({"stop_reason": "Transport error"})
 
 
+
+def test_pending_source_receipt_persists_on_reopen_and_two_continue_clicks(render, monkeypatch):
+    class Pending(IntakeClient):
+        async def artifact(self, run_id, reference):
+            value = await super().artifact(run_id, reference)
+            if reference['artifact_id'] != 'intake':
+                value.update(execution_status='FAILED', packages=[], contract={'requirements': []},
+                             quality_status='HOLD', ledger=[{'phase': 'intake-source-decision'}])
+                value['budget']['uncertain_reservation_usd'] = 1.18
+            return value
+
+        async def request(self, method, params=None, **kwargs):
+            if method == 'prepare_intake':
+                self.calls.append((method, params))
+                raise BridgeError('SOURCE_RECEIPT_PENDING', 'Pending')
+            return await super().request(method, params, **kwargs)
+
+    client = Pending(analyzed=True)
+
+    async def check():
+        monkeypatch.setattr(core, 'loop', asyncio.get_running_loop())
+        for _ in range(2):
+            tree, restore = setup(render, monkeypatch, client)
+            with tree.client:
+                await restore()
+                assert 'charge stays reserved' in tree.text
+                press(tree, 'Continue reading sources')
+                await asyncio.sleep(0)
+                assert 'No new request was sent' in tree.text
+        assert [m for m, _ in client.calls].count('prepare_intake') == 2
+        assert not any(m in {'authorize_run', 'probe_run', 'start_run'} for m, _ in client.calls)
+
+    asyncio.run(check())
