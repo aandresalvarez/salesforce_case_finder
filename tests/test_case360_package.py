@@ -153,3 +153,37 @@ def test_update_preserves_verified_review_sources(tmp_path, monkeypatch):
     assert new_source != source
     for name in [snapshot + "/index", history, "vertex_serving_route_verification.json"]:
         assert (new_source / name).read_bytes() == (source / name).read_bytes()
+
+
+def test_open_repairs_context_created_by_the_222_zip_installer(tmp_path, monkeypatch):
+    from casefinder.case360 import preferences
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path / "profile"))
+    first = tmp_path / "first"
+    saved = package.install(first, release(first))
+    package.activate(saved)
+    old_context = package.context_for(saved, package.verify(saved))
+    old = json.loads(old_context.read_bytes())
+    old.update(source_profile="a" * 64, google_login_source="terminal",
+               authorization_policy={"live_enabled": True, "max_paid_usd": 20})
+    old_context.write_text(json.dumps(old))
+    source = Path(old["resource_root"]) / old["source_profile"]
+    source.mkdir(parents=True)
+    (source / "index").write_text("synthetic")
+    run = Path(old["runs_root"]) / "run-synthetic"
+    run.mkdir(parents=True)
+    (run / "preparation.json").write_text("{}")
+    second = tmp_path / "second"
+    release(second, "new")
+    location = preferences.data_root() / "installations/new"
+    location.mkdir()
+    file = location / "context.json"
+    legacy = dict(old, engine_root=str(second / "engine"), resource_root=str(location / "resources"),
+                  runs_root=str(location / "runs"), source_profile=None)
+    legacy.pop("google_login_source")
+    file.write_text(json.dumps(legacy))
+    new = package.context_for(second, package.verify(second))
+    repaired = json.loads(new.read_bytes())
+    assert repaired["runs_root"] == old["runs_root"]
+    assert repaired["google_login_source"] == "terminal"
+    assert (Path(repaired["resource_root"]) / repaired["source_profile"] / "index").read_text() == "synthetic"
+    assert package.context_for(second, package.verify(second)).read_bytes() == new.read_bytes()

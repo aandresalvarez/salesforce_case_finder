@@ -111,18 +111,55 @@ def _carry_sources(old: dict, old_location: Path, target: Path) -> dict:
             "setup_access", "setup_reauth") if k in old}
 
 
+def _resume_legacy_install(location: Path, current: dict) -> dict:
+    """Case Finder 2.2.2 created an empty per-release context before opening the ZIP."""
+    if (current.get("source_profile") or not current.get("authorization_policy", {}).get("live_enabled")
+            or current.get("runs_root") != str(location / "runs")
+            or location / "runs" != (location / "runs").resolve()
+            or ((location / "runs").exists() and any((location / "runs").iterdir()))):
+        return current
+    compatible = {}
+    for file in location.parent.glob("*/context.json"):
+        if file.parent == location or file != file.resolve():
+            continue
+        old = json.loads(file.read_bytes())
+        if (not old.get("source_profile") or old.get("authorization_policy") != current["authorization_policy"]
+                or any(old.get(k) != current.get(k) for k in
+                       ("google_account", "google_credentials", "tester_budget_file"))):
+            continue
+        runs = _retained_history(old)
+        if not runs.is_dir() or not any(runs.glob("run-*/preparation.json")):
+            continue
+        identity = (runs, old["source_profile"], old.get("historical_condition"),
+                    old.get("cohort_ontology_mode"), old.get("precedent_snapshot"),
+                    old.get("google_login_source"))
+        compatible[identity] = (old, file.parent, runs)
+    if len(compatible) > 1:
+        raise ValueError("Multiple previous histories match this account. Select the previous beta in Settings.")
+    if not compatible:
+        return current
+    old, old_location, runs = next(iter(compatible.values()))
+    retained = _carry_sources(old, old_location, location / "resources")
+    if "google_login_source" in old:
+        retained["google_login_source"] = old["google_login_source"]
+    return {**current, **retained, "runs_root": str(runs)}
+
+
 def context_for(root: Path, manifest: dict) -> Path:
     root = root.resolve(strict=True)
     location = data_root() / "installations" / manifest["release_id"]
     context = location / "context.json"
     previous = json.loads(context.read_text()) if context.exists() else {}
     if previous.get("engine_root") == str(root / "engine"):
+        repaired = _resume_legacy_install(location, previous)
+        if repaired != previous:
+            atomic_json(context, repaired)
         return context
     runs = _retained_history(previous)
     # Source snapshots belong to each build. The writer-locked history belongs to the tester.
     if not previous and (data_root() / "active-release.json").is_file():
         active = json.loads((data_root() / "active-release.json").read_text())
-        old_release = json.loads((Path(active["root"]) / "release.json").read_text())["release_id"]
+        old_release = read_manifest(Path(active["root"]), active["manifest_sha256"])["release_id"]
         old_context = data_root() / "installations" / old_release / "context.json"
         if old_context.is_file():
             old = json.loads(old_context.read_text())
