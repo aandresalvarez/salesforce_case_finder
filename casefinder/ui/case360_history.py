@@ -71,7 +71,13 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 if result:
                     from .case360_page import render_preparation, render_result
 
-                    if "execution_status" in result:
+                    if view.get("draft_available") and result.get("packages") and (
+                        result.get("execution_status") == "RUNNING"
+                        or view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}
+                    ):
+                        from .case360_result import render_first_draft
+                        render_first_draft(result)
+                    elif "execution_status" in result:
                         render_result(result, run_id, view["artifact"])
                     else:
                         render_json(result, "case360-saved-request.json")

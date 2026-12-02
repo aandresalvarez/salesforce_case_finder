@@ -178,3 +178,31 @@ def test_reopened_draft_preserves_text_and_centers(render):
     assert tree.of_type("Textarea")[0].value == "Synthetic orders age 1 to 18."
     assert tree.of_type("Select")[0].value == ["LPCH"]
     assert not next(b for b in tree.buttons() if b.text == "Start authorized request").enabled
+
+
+def test_partial_review_shows_the_saved_sql_in_history(render, monkeypatch):
+    from nicegui import core
+
+    client = SyntheticClient()
+    client.rows[0].update(execution_status="RUNNING", draft_available=True, artifact={"sha256": "a" * 64})
+    query = "SELECT sample_key FROM synthetic_samples"
+    result = {"execution_status": "RUNNING", "packages": [
+        {"package": {"cohort": {"sql": query}}, "deliveries": [{"id": "counts", "sql": "SELECT 1"}]}]}
+    client.artifact = AsyncMock(return_value=result)
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+        await asyncio.sleep(0)
+        with tree.client:
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+        client.request = AsyncMock(return_value=client.rows[0])
+        tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+        await asyncio.sleep(0)
+        assert "independent review pending" in tree.text
+        assert any(getattr(el, "content", None) == query for el in tree.elements)
+        assert not any("Resume verified" in label for label in tree.button_labels())
+
+    asyncio.run(check())

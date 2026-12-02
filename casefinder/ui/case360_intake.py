@@ -823,8 +823,8 @@ def render(*, run_id: str | None = None) -> None:
                 if draft.get("packages"):
                     output.clear()
                     with output:
-                        ui.label("First SQL draft · review in progress")
-                        ui.code(draft["packages"][0]["package"]["cohort"]["sql"], language="sql")
+                        from .case360_result import render_first_draft
+                        render_first_draft(draft)
                 visible_draft = reference["sha256"]
             progress = view.get("progress", [])
             status.text = progress_text(progress[-1]) if progress else "Starting analysis…"

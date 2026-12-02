@@ -13,6 +13,16 @@ from ..case360 import preferences, session
 from .case360_details import render_json
 
 
+def render_first_draft(result: dict) -> None:
+    package = result["packages"][0]
+    ui.label("First SQL draft · independent review pending")
+    ui.code(package["package"]["cohort"]["sql"], language="sql")
+    for delivery in package.get("deliveries", []):
+        if delivery.get("sql"):
+            with ui.expansion(delivery["id"]):
+                ui.code(delivery["sql"], language="sql")
+
+
 def requirement_rows(result: dict) -> list[dict]:
     contract = result.get("contract", {})
     requirements = contract.get("requirements", result.get("requirements", []))
