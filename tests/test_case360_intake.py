@@ -125,17 +125,24 @@ def press(tree, label):
     tree.press(next(b for b in tree.buttons() if b.text == label))
 
 
-def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(render, monkeypatch):
+@pytest.mark.parametrize("saved_sql", [False, True])
+def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(
+    render, monkeypatch, saved_sql
+):
     class MissingReference(IntakeClient):
         def view(self):
-            return {**super().view(), "execution_status": "FAILED"}
+            return {**super().view(), "execution_status": "FAILED",
+                    "artifact": {"artifact_id": "result", "sha256": "a" * 64}}
 
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
                 result.update(
                     execution_status="FAILED", quality_status="HOLD",
-                    scope_confirmation_required=False, packages=[],
+                    scope_confirmation_required=False,
+                    contract={"requirements": [{"id": "R1", "statement": "List active items."}]},
+                    packages=([{"version": 1, "package": {"cohort": {"sql": "SELECT 1 AS item"}}}]
+                              if saved_sql else []),
                     unresolved_obligations=[{
                         "kind": "required_filter", "status": "NEEDS_EVIDENCE",
                         "lookup_field": "study.site.records.state",
@@ -147,13 +154,25 @@ def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(ren
     client = MissingReference(analyzed=True)
     client.state["questions"][0].update(answer="At the first visit", status="answered")
     tree, restore = setup(render, monkeypatch, client)
+    delayed = []
+    monkeypatch.setattr(flow.ui, "timer", lambda _, callback, **kw: delayed.append(callback))
 
     async def check():
         monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
         with tree.client:
             for _ in range(2):
                 await restore()
-                assert "Drafting paused. Check the source details below." in tree.text
+                if saved_sql:
+                    assert "Drafting paused." not in tree.text
+                    assert "The SQL draft is saved." in tree.text
+                    # Load the actual saved-version panel after the main status renders.
+                    await delayed.pop()()
+                    assert "Could not load SQL versions" not in tree.text
+                    assert "No SQL was drafted" not in tree.text
+                    assert "SELECT 1 AS item" in tree.text
+                    assert "The saved SQL is available for review." in tree.text
+                else:
+                    assert "Drafting paused. Check the source details below." in tree.text
                 assert "Analysis stopped." not in tree.text
                 assert "Continue drafting SQL" not in tree.button_labels()
         assert client.state["questions"][0]["answer"] == "At the first visit"

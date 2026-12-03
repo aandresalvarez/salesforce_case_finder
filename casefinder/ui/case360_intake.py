@@ -1102,7 +1102,7 @@ def render(*, run_id: str | None = None) -> None:
             else ERROR_TEXT["INTAKE_RECEIPT_PENDING"]
             if pending_scope_receipt(result)
             else "Drafting paused. Check the source details below. Your study answers are saved."
-            if pending_filter_sources(result)
+            if not result.get("packages") and pending_filter_sources(result)
             else "Review the questions, proposed decisions and scope summary."
             if result.get("scope_confirmation_required")
             else interrupted_sql_status(result)
