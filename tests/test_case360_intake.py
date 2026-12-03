@@ -345,6 +345,43 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
     asyncio.run(check())
 
 
+def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch):
+    class OriginalClient(IntakeClient):
+        capabilities = ("rebuild_original_sql", "local_scope_confirmation")
+
+        def view(self):
+            return {**super().view(), "confirmed": True,
+                    "artifact": {"artifact_id": "result", "sha256": "a" * 64}}
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(packages=[{"package_sha256": "f" * 64}], execution_status="FAILED")
+            return result
+
+    client = OriginalClient(analyzed=True)
+    client.state["confirmed"] = {"snapshot_sha256": "b" * 64}
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    monkeypatch.setattr(flow, "render_result", lambda *args: None)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "Continue saved review" in tree.button_labels()
+            press(tree, "Prepare a new draft from V1")
+            await asyncio.sleep(0)
+            await restore()
+            assert "Start SQL author" in tree.button_labels()
+        assert [p["saved_sql"] for m, p in client.calls if m == "prepare_intake"] == [
+            {"revision": 0, "sha256": "a" * 64}]
+        assert not any(m in {"intake_update", "save_sql_revision", "probe_run", "authorize_run",
+                             "start_run", "resume_run"} for m, _ in client.calls)
+        assert client.state["questions"][0]["answer"] == "At admission"
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("verified", [True, False])
 @pytest.mark.parametrize("draft_interrupted", [True, False])
 def test_saved_sql_continues_only_from_verified_checkpoint(
