@@ -1041,7 +1041,10 @@ def render(*, run_id: str | None = None) -> None:
                 original_recovery()
 
         def update_revision_status(record: dict, validation: dict | None) -> None:
-            if model["result"] is result:
+            # The version panel loads asynchronously. Its local dry-run label can
+            # update, but it must not replace a pending charge or a newer view.
+            if (model["result"] is result and model["view"] is view
+                    and not pending_review and not view.get("pending_review_receipt")):
                 status.text = current_revision_status(record, validation)
 
         output.clear()
@@ -1126,6 +1129,10 @@ def render(*, run_id: str | None = None) -> None:
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if proof.get("code") == "REVIEW_RECEIPT_PENDING":
+                if not check_only and proof.get("pending_review_receipt"):
+                    # Another review may have started after this page opened.
+                    latest = await c.client.request("get_run", run_id=c.run_id)
+                    await inspect(latest)
                 status.text = ERROR_TEXT["REVIEW_RECEIPT_PENDING"]
                 return
             if not proof.get("can_resume"):
