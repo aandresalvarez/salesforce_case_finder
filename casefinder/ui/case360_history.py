@@ -100,6 +100,10 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             proof = await session.client().request("prepare_resume", run_id=run_id)
             with panel:
                 if not proof.get("can_resume"):
+                    if proof.get("code") == "REVIEW_RECEIPT_PENDING":
+                        ui.label("A review of this draft is missing its final receipt. "
+                                 "The reservation is retained. No request was sent.")
+                        return
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return

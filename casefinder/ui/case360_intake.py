@@ -216,6 +216,7 @@ def render(*, run_id: str | None = None) -> None:
             control.set_enabled(not value and not frozen)
         new.set_enabled(not value)
         analyze.set_enabled(not value and not pending_scope_receipt(model["result"] or {})
+                            and not (model["view"] or {}).get("pending_review_receipt")
                             and not pending_review_receipt(model["result"] or {}))
         for panel in [attachments, questions, decisions, scope, recovery]:
             readonly_summary = (
@@ -994,9 +995,17 @@ def render(*, run_id: str | None = None) -> None:
                           on_click=continue_review).props(
                     "unelevated no-caps"
                 )
-        pending_review = pending_review_receipt(result)
+        # The visible artifact can predate the active review attempt. Never
+        # modify that artifact or combine spending from different authorizations.
+        receipt = view.get("pending_review_receipt")
+        pending_review = bool(receipt) or pending_review_receipt(result)
         if pending_review:
-            last = result["ledger"][-1]
+            last = receipt or result["ledger"][-1]
+            if receipt and not pending_review_receipt(result):
+                budget.text = (
+                    "A later review has a pending charge. "
+                    "The original draft’s remaining budget is out of date."
+                )
             step = str(last["phase"]).split("-part-")
             part = step[-1].split("-")[0] if len(step) == 2 else ""
             detail = f" at group {part}" if part.isdigit() else ""
@@ -1087,12 +1096,8 @@ def render(*, run_id: str | None = None) -> None:
             c = controller()
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
-            if check_only or proof.get("code") == "REVIEW_RECEIPT_PENDING":
-                status.text = (
-                    "Saved progress verified. Reopen this request from history to continue."
-                    if proof.get("can_resume")
-                    else ERROR_TEXT["REVIEW_RECEIPT_PENDING"]
-                )
+            if proof.get("code") == "REVIEW_RECEIPT_PENDING":
+                status.text = ERROR_TEXT["REVIEW_RECEIPT_PENDING"]
                 return
             if not proof.get("can_resume"):
                 next_step = (
@@ -1103,6 +1108,9 @@ def render(*, run_id: str | None = None) -> None:
                 status.text = (
                     f"Saved progress could not be verified for automatic continuation. {next_step}"
                 )
+                return
+            if check_only:
+                await inspect(await c.client.request("get_run", run_id=c.run_id))
                 return
             view = await c.client.request(
                 "resume_run",

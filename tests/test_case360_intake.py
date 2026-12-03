@@ -421,10 +421,14 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
     asyncio.run(check())
 
 
-def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(render, monkeypatch):
+@pytest.mark.parametrize("later_attempt", [False, True])
+def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(render, monkeypatch, later_attempt):
     class PendingReview(IntakeClient):
         def view(self):
-            return {**super().view(), "execution_status": "FAILED"}
+            view = {**super().view(), "execution_status": "FAILED"}
+            if later_attempt:
+                view["pending_review_receipt"] = {"phase": "review-part-2", "charge_pico": 5955424200000}
+            return view
 
         async def request(self, method, params=None, **kwargs):
             if method == "prepare_resume":
@@ -437,7 +441,7 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(render
             if reference["artifact_id"] == "result":
                 result.update(
                     execution_status="FAILED", packages=[{"sql": "SELECT study_id FROM roster"}],
-                    ledger=[{"phase": "review-part-2", "charge_pico": 5955424200000,
+                    ledger=[] if later_attempt else [{"phase": "review-part-2", "charge_pico": 5955424200000,
                              "charge_basis": "full_reservation_uncertain"}],
                     scope_confirmation_required=False,
                 )
@@ -457,6 +461,8 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(render
                 await restore()
                 assert "SQL review paused at group 2" in tree.text
                 assert "$5.96 USD is reserved" in tree.text
+                if later_attempt:
+                    assert "remaining budget is out of date" in tree.text
                 assert "SELECT study_id FROM roster" in tree.text
                 assert "Continue saved review" not in tree.button_labels()
                 press(tree, "Check saved receipt")
