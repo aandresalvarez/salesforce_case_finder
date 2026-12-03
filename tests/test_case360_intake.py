@@ -421,6 +421,55 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
     asyncio.run(check())
 
 
+def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(render, monkeypatch):
+    class PendingReview(IntakeClient):
+        def view(self):
+            return {**super().view(), "execution_status": "FAILED"}
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "prepare_resume":
+                self.calls.append((method, params))
+                return {"can_resume": False, "code": "REVIEW_RECEIPT_PENDING"}
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(
+                    execution_status="FAILED", packages=[{"sql": "SELECT study_id FROM roster"}],
+                    ledger=[{"phase": "review-part-2", "charge_pico": 5955424200000,
+                             "charge_basis": "full_reservation_uncertain"}],
+                    scope_confirmation_required=False,
+                )
+            return result
+
+    client = PendingReview(analyzed=True)
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    monkeypatch.setattr(
+        flow, "render_result", lambda result, *_: flow.ui.label(result["packages"][0]["sql"])
+    )
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                assert "SQL review paused at group 2" in tree.text
+                assert "$5.96 USD is reserved" in tree.text
+                assert "SELECT study_id FROM roster" in tree.text
+                assert "Continue saved review" not in tree.button_labels()
+                press(tree, "Check saved receipt")
+                await asyncio.sleep(0)
+                assert "will not send it again" in tree.text
+        assert client.state["questions"][0]["answer"] == "At admission"
+        assert [m for m, _ in client.calls].count("prepare_resume") == 2
+        assert not any(m in {"resume_run", "prepare_intake", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_analyze_starts_ai_review_of_pending_documents_and_meeting_notes(render, monkeypatch):
     client = IntakeClient()
     client.state["sources"] = [
