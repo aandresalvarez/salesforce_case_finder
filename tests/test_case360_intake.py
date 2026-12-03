@@ -202,11 +202,16 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
     class LocalConfirmation(IntakeClient):
         capabilities = ("local_scope_confirmation",)
         confirmed = False
+        preparing = asyncio.Event()
+        resume = asyncio.Event()
 
         def view(self):
             return {**super().view(), "confirmed": self.confirmed}
 
         async def request(self, method, params=None, **kwargs):
+            if method == "prepare_intake":
+                self.preparing.set()
+                await self.resume.wait()
             if method == "confirm_contract":
                 assert self.prepared and params["contract_sha256"] == self.view()["contract_sha256"]
                 self.confirmed = True
@@ -237,6 +242,11 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
                 flow, "configured_cap", lambda: pytest.fail("Paid policy used for confirmation")
             )
             press(tree, "Confirm scope only")
+            await asyncio.wait_for(client.preparing.wait(), timeout=2)
+            assert "Checking your saved answers and preparing the scope." in tree.text
+            press(tree, "Confirm scope only")
+            await asyncio.sleep(0)
+            client.resume.set()
             await asyncio.sleep(0)
             await restore()
             assert "Start SQL author" in tree.button_labels()
@@ -250,7 +260,8 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
         assert [p["action"] for m, p in client.calls if m == "prepare_intake"] == ["build"]
         assert sum(m == "confirm_contract" for m, _ in client.calls) == 1
         assert not any(m in {"probe_run", "authorize_run", "start_run"} or
-                       (m == "intake_update" and p["action"] == "answer") for m, p in client.calls)
+                       (m == "intake_update" and p["action"] in {"answer", "scope"})
+                       for m, p in client.calls)
 
     asyncio.run(check())
 

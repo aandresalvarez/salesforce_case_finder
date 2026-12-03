@@ -762,20 +762,26 @@ def render(*, run_id: str | None = None) -> None:
                         )
 
                     async def save_scope() -> bool:
+                        if model["busy"]:
+                            return False
                         saved_notes = summary.get("assumptions", [])
                         note_text = (assumptions.value or "") if assumptions is not None else ""
                         next_notes = (
                             saved_notes if note_text == "\n".join(saved_notes)
                             else [line.strip() for line in note_text.splitlines() if line.strip()]
                         )
-                        return await mutate(
-                            "scope",
-                            {
-                                "fields": {k: f.value or "" for k, f in fields.items()},
-                                "assumptions": next_notes,
-                            },
-                            refresh=False,
-                        )
+                        values = {
+                            "fields": {k: f.value or "" for k, f in fields.items()},
+                            "assumptions": next_notes,
+                        }
+                        # Compare with the latest saved values, including any autosave
+                        # queued before this click. A confirmation is not a scope edit.
+                        c = controller()
+                        async with c.lock:
+                            current = c.state.get("summary") or {}
+                            if all(current.get(key) == value for key, value in values.items()):
+                                return True
+                        return await mutate("scope", values, refresh=False)
 
                     async def build() -> None:
                         if await save_scope():
@@ -1079,6 +1085,11 @@ def render(*, run_id: str | None = None) -> None:
         busy(True)
         try:
             c = controller()
+            if action == "build":
+                status.text = (
+                    "Checking your saved answers and preparing the scope. "
+                    "This may take a moment."
+                )
             if not confirm_only:
                 cap = configured_cap() if model["remaining"] is None else model["remaining"]
             prepared = (
