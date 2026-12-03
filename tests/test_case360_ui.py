@@ -60,6 +60,30 @@ def test_source_gaps_do_not_replace_an_available_saved_draft(render):
     assert tree.of_type("TabPanels")[0].value == "SQL"
     assert "SELECT 1 AS library_id" in tree.text
     assert "No SQL was drafted" not in tree.text
+    assert "Source verification needed" in tree.text
+    assert "The saved SQL is available for review." in tree.text
+
+
+def test_analyst_sees_cited_field_note_and_unverified_key_separately_from_codes(render):
+    field = "project.shc_clarity_filtered_latest.loans.status"
+    note = {"epic_snapshot": "frozen-4",
+            "references": ["project.shc_clarity_filtered_latest.receipt.final_state"],
+            "description": "The loan field can describe a template. See RECEIPT.FINAL_STATE."}
+    key = {"field": "project.shc_clarity_filtered_latest.template.id",
+           "relationship_id": "r5", "epic_snapshot": "frozen-4"}
+    check = {"kind": "required_filter", "status": "NEEDS_EVIDENCE", "lookup_field": field,
+             "lookup": {"status": "NO_DOCUMENTED_LOOKUP", "field_note": note, "related_key": key}}
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "unresolved_obligations": [check, check]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "Pending"
+    assert "Epic field note" in tree.text and "frozen-4" in tree.text
+    assert "Related key" in tree.text and key["field"] in tree.text
+    assert "does not establish eligible values" in tree.text
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count(note["description"]) == 1
+    assert labels.count(note["references"][0]) == 1
+    assert "Confirm scope" not in tree.button_labels()
 
 
 def test_saved_preparation_can_open_review_before_analysis(render):

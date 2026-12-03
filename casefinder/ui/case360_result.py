@@ -214,7 +214,7 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
 
 def pending_filter_sources(result: dict) -> dict[str, dict]:
     """Group verified dependency reports for the analyst. Keep the full record below."""
-    if result.get("packages") or result.get("scope_confirmation_required"):
+    if result.get("scope_confirmation_required"):
         return {}
     pending = {}
     for row in result.get("unresolved_obligations") or []:
@@ -227,7 +227,7 @@ def pending_filter_sources(result: dict) -> dict[str, dict]:
     return pending
 
 
-def _render_filter_sources(sources: dict[str, dict]) -> None:
+def _render_filter_sources(sources: dict[str, dict], *, saved_sql: bool = False) -> None:
     explanations = {
         "MISSING_CATALOG": "The local resources lack codes and labels for this reference table.",
         "AMBIGUOUS_LOOKUP": "Several reference tables could apply. Check which one to use.",
@@ -235,12 +235,16 @@ def _render_filter_sources(sources: dict[str, dict]) -> None:
         "MISSING_SOURCE_COLUMN": "The local schema does not contain this field.",
         "IMPORTED": "The available definitions are incomplete or conflict with each other.",
         "OUTSIDE_CLARITY": "This source needs its own verified code mapping.",
-        "NO_DOCUMENTED_LOOKUP": "No reference table could be verified for this field at this site.",
+        "NO_DOCUMENTED_LOOKUP": "No code list could be verified for this field at this site.",
     }
     with ui.column().classes("c360-card w-full gap-3"):
         ui.label("Source verification needed").classes("c360-card-title")
-        ui.label("Your study answers are saved. The beta could not verify which stored values "
-                 "match the study rules. No SQL was drafted in this attempt.")
+        if saved_sql:
+            ui.label("The saved SQL is available for review. Check these source mappings "
+                     "before relying on the affected filters.")
+        else:
+            ui.label("Your study answers are saved. The beta could not verify which stored values "
+                     "match the study rules. No SQL was drafted in this attempt.")
         ui.label("Check the source details before retrying. The researcher does not need "
                  "to supply database codes.")
         with ui.expansion(f"Source details for the analyst · {len(sources)}").classes("w-full"):
@@ -250,6 +254,24 @@ def _render_filter_sources(sources: dict[str, dict]) -> None:
                 for item in lookup.get("options") or []:
                     if isinstance(item, dict) and item.get("catalog"):
                         ui.label(str(item["catalog"])).classes("break-all text-sm")
+                note = lookup.get("field_note")
+                if isinstance(note, dict) and note.get("epic_snapshot"):
+                    ui.label(f"Epic field note · {note['epic_snapshot']}").classes(
+                        "text-sm font-medium break-all")
+                    if isinstance(note.get("description"), str):
+                        ui.label(note["description"]).classes("text-sm break-words")
+                    ui.label("Check the referenced fields against the study definition.")
+                    for target in note.get("references") or []:
+                        if isinstance(target, str):
+                            ui.label(target).classes("break-all text-sm")
+                    if note.get("additional_references"):
+                        ui.label("The full Epic note lists additional fields.")
+                key = lookup.get("related_key")
+                if isinstance(key, dict) and key.get("field") and key.get("epic_snapshot"):
+                    ui.label(f"Related key · Epic {key['epic_snapshot']}").classes(
+                        "text-sm font-medium break-all")
+                    ui.label(str(key["field"])).classes("break-all text-sm")
+                    ui.label("The relationship does not establish eligible values.")
 
 
 def _render_original_result(result: dict, run_id: str | None, reference: dict | None) -> None:
@@ -257,7 +279,8 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("This request does not have an analysis result yet.")
         ui.link("Continue your saved request", "/case360")
         return
-    sources = pending_filter_sources(result)
+    pending = pending_filter_sources(result)
+    sources = pending if not result.get("packages") else {}
     if sources:
         _render_filter_sources(sources)
     else:
@@ -348,6 +371,8 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
             _json(result.get("reviews", []))
             _json(result.get("correctness_verdict"))
         with ui.tab_panel("Pending"):
+            if pending and not sources:
+                _render_filter_sources(pending, saved_sql=True)
             if sources:
                 ui.label("The source checks above must be resolved before drafting.")
                 if result.get("pending_decisions"):
