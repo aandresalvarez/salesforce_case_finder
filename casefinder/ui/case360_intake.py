@@ -43,6 +43,11 @@ ERROR_TEXT = {
         "or exclude it and attach a readable copy."
     ),
     "CLARIFICATION_ANSWERS_REQUIRED": "Answer the blocking questions before confirming the scope.",
+    "INTAKE_RECEIPT_PENDING": (
+        "The last scope request has no final receipt. Its charge is still reserved. "
+        "Your document review and answers are saved. "
+        "Reanalysis is paused to avoid a duplicate charge."
+    ),
     "DECISION_REVIEW_REQUIRED": "Accept or reject each proposed meeting decision first.",
     "SCOPE_UNAVAILABLE": "Analyze the updated sources before confirming the scope.",
     "SCOPE_ASSUMPTIONS_REQUIRE_EDIT": "Resolve the remaining assumptions in the scope summary.",
@@ -51,6 +56,19 @@ ERROR_TEXT = {
         "A newer revision already continues this request. Open it from history."
     ),
 }
+
+
+def pending_scope_receipt(result: dict) -> bool:
+    return bool(
+        result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+        and not result.get("packages")
+        and (result.get("budget") or {}).get("uncertain_reservation_usd", 0) > 0
+        and any(
+            row.get("phase") in {"intake", "intake-compact"}
+            and row.get("charge_basis") == "full_reservation_uncertain"
+            for row in result.get("ledger", [])
+        )
+    )
 
 
 def interrupted_source_review(result: dict) -> bool:
@@ -79,6 +97,25 @@ def current_revision_status(record: dict, validation: dict | None) -> str:
     else:
         check = "The BigQuery dry run needs attention."
     return f"V{version} is the current SQL draft. {check}"
+
+
+def render_verification_tasks(summary: dict) -> None:
+    notes = summary.get("implementation_notes", [])
+    if not notes:
+        return
+    details = {item["text"]: item for item in summary.get("verification_tasks", [])}
+    labels = {"source": "Source check", "input": "Study input", "access": "Release permission"}
+    with ui.expansion(f"Checks for the SQL team · {len(notes)}").classes("w-full"):
+        ui.label(
+            "These checks travel with the scope. You can confirm the study while they "
+            "are pending. Confirmation does not authorize a data release."
+        ).classes("c360-detail-note")
+        for note in notes:
+            if task := details.get(note):
+                ui.label(
+                    f"{labels[task['kind']]} · {SCOPE_LABELS[task['scope_field']]}"
+                ).classes("font-medium")
+            ui.label(note).classes("whitespace-pre-wrap")
 
 
 def render(*, run_id: str | None = None) -> None:
@@ -159,8 +196,8 @@ def render(*, run_id: str | None = None) -> None:
         frozen = bool(model["view"] and model["view"].get("phase") == "PREPARED")
         for control in [request, upload, notes_button]:
             control.set_enabled(not value and not frozen)
-        for control in [analyze, new]:
-            control.set_enabled(not value)
+        new.set_enabled(not value)
+        analyze.set_enabled(not value and not pending_scope_receipt(model["result"] or {}))
         for panel in [attachments, questions, decisions, scope, recovery]:
             readonly_summary = (
                 frozen and model["view"].get("confirmed")
@@ -419,10 +456,7 @@ def render(*, run_id: str | None = None) -> None:
                 for key, label in SCOPE_LABELS.items():
                     ui.label(label).classes("font-medium")
                     ui.label(summary.get("fields", {}).get(key, "")).classes("whitespace-pre-wrap")
-                if summary.get("implementation_notes"):
-                    ui.label("Checks for the SQL team").classes("font-medium")
-                    for note in summary["implementation_notes"]:
-                        ui.label(note).classes("whitespace-pre-wrap")
+                render_verification_tasks(summary)
             previous = {}
             for key in (
                 "clarification_prior_answers", "clarification_source_answers",
@@ -452,7 +486,9 @@ def render(*, run_id: str | None = None) -> None:
                 and all(current["id"] != q["id"] for current in state.get("questions", []))
             }
             if historical:
-                with ui.expansion(f"Previously answered · {len(historical)}").classes("c360-card w-full"):
+                with ui.expansion(f"Previously answered · {len(historical)}").classes(
+                    "c360-card w-full"
+                ):
                     for q in historical.values():
                         ui.label(researcher_text(q, fallback="Saved question"))
                         ui.label(q["answer"])
@@ -467,7 +503,10 @@ def render(*, run_id: str | None = None) -> None:
                         "Clarification questions" if needs_answer else "Saved clarification answers"
                     )
                     ui.label(heading).classes("c360-card-title")
-                    if any(q.get("blocking") and q.get("status") == "pending" for q in state["questions"]):
+                    if any(
+                        q.get("blocking") and q.get("status") == "pending"
+                        for q in state["questions"]
+                    ):
                         ui.label("Answer the remaining required decisions to confirm the scope.")
                     if state.get("scope_recovery") and not state.get("analysis_stale"):
                         next_action = (
@@ -691,6 +730,16 @@ def render(*, run_id: str | None = None) -> None:
             if summary:
                 with ui.column().classes("c360-card"):
                     ui.label("Confirm the research scope").classes("c360-card-title")
+                    required = sum(
+                        q.get("status") == "pending" and bool(q.get("blocking"))
+                        for q in state.get("questions", [])
+                    )
+                    if required:
+                        ui.label(
+                            f"Required questions still open · {required}. "
+                            "Answer them above before confirming the scope."
+                        ).classes("text-amber-800")
+                    render_verification_tasks(summary)
                     ui.label(
                         f"Date reference: {state['reference_date']}. "
                         "Check the interval and boundaries below."
@@ -701,14 +750,12 @@ def render(*, run_id: str | None = None) -> None:
                         .classes("w-full")
                         for key, label in SCOPE_LABELS.items()
                     }
-                    assumptions = (
-                        ui.textarea(
-                            "Unresolved assumptions (resolve these in the fields above)",
-                            value="\n".join(summary.get("assumptions", [])),
-                        )
-                        .props("outlined autogrow")
-                        .classes("w-full")
-                    )
+                    assumptions = None
+                    if summary.get("assumptions"):
+                        assumptions = ui.textarea(
+                            "Open decisions · Update the scope above and remove each resolved item",
+                            value="\n".join(summary["assumptions"]),
+                        ).props("outlined autogrow").classes("w-full")
                     for ref in summary.get("source_refs", []):
                         ui.label(f"{ref['source_id']} · {ref['locator']}: {ref['quote']}").classes(
                             "text-xs"
@@ -716,7 +763,7 @@ def render(*, run_id: str | None = None) -> None:
 
                     async def save_scope() -> bool:
                         saved_notes = summary.get("assumptions", [])
-                        note_text = assumptions.value or ""
+                        note_text = (assumptions.value or "") if assumptions is not None else ""
                         next_notes = (
                             saved_notes if note_text == "\n".join(saved_notes)
                             else [line.strip() for line in note_text.splitlines() if line.strip()]
@@ -759,6 +806,8 @@ def render(*, run_id: str | None = None) -> None:
                             ui.button("Keep selected checks for SQL", on_click=defer_selected)
 
                     for field in [*fields.values(), assumptions]:
+                        if field is None:
+                            continue
                         field.props("debounce=500")
                         field.on_value_change(save_scope)
 
@@ -968,13 +1017,16 @@ def render(*, run_id: str | None = None) -> None:
             else
             "Review the study decision below to continue from your saved SQL."
             if result.get("review_membership_pending")
+            else ERROR_TEXT["INTAKE_RECEIPT_PENDING"]
+            if pending_scope_receipt(result)
             else "Review the questions, proposed decisions and scope summary."
             if result.get("scope_confirmation_required")
             else interrupted_sql_status(result)
             if result.get("packages") and interrupted
             else "Continue drafting from the saved response." if draft_cut
             else ERROR_TEXT["SOURCE_RECEIPT_PENDING"]
-            if interrupted_source_review(result) and measured and measured.get("uncertain_reservation_usd", 0) > 0
+            if interrupted_source_review(result) and measured
+            and measured.get("uncertain_reservation_usd", 0) > 0
             else "Continue reading sources to check saved progress."
             if interrupted_source_review(result)
             else "Analysis stopped. Saved sources and results remain available."

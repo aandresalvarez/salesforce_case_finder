@@ -215,6 +215,14 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
 
     client = LocalConfirmation(analyzed=True)
     client.state["questions"][0].update(answer="Use the admission date.", status="answered")
+    checks = [
+        {"text": "Check local codes.", "kind": "source", "scope_field": "variables"},
+        {"text": "Verify the roster file.", "kind": "input", "scope_field": "cohort"},
+        {"text": "Verify release permission.", "kind": "access", "scope_field": "deliverables"},
+    ]
+    client.state["summary"].update(
+        verification_tasks=checks, implementation_notes=[c["text"] for c in checks]
+    )
     tree, restore = setup(render, monkeypatch, client)
 
     async def check():
@@ -222,6 +230,9 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
         with tree.client:
             await restore()
             assert "Saved clarification answers" in tree.text
+            for item in checks:
+                assert item["text"] in tree.text
+            assert "Keep selected checks for SQL" not in tree.button_labels()
             monkeypatch.setattr(
                 flow, "configured_cap", lambda: pytest.fail("Paid policy used for confirmation")
             )
@@ -232,6 +243,9 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
             assert "Confirm scope only" not in tree.button_labels()
             assert not any(f._props.get("label") == "Your answer" for f in tree.of_type("Textarea"))
             assert "Scope confirmed and ready for the SQL author." in tree.text
+            for item in checks:
+                assert item["text"] in tree.text
+            assert "Confirmation does not authorize a data release." in tree.text
         assert client.state["questions"][0]["answer"] == "Use the admission date."
         assert [p["action"] for m, p in client.calls if m == "prepare_intake"] == ["build"]
         assert sum(m == "confirm_contract" for m, _ in client.calls) == 1
@@ -631,6 +645,35 @@ def test_blocked_draft_status_explains_undeclared_category_inputs():
     )
     assert "interrupted" in interrupted_sql_status({"stop_reason": "Transport error"})
 
+
+
+def test_completed_source_read_is_not_a_receipt_for_the_scope_call(render, monkeypatch):
+    class PendingScope(IntakeClient):
+        async def artifact(self, run_id, reference):
+            value = await super().artifact(run_id, reference)
+            if reference["artifact_id"] != "intake":
+                value.update(
+                    execution_status="FAILED", packages=[], contract={"requirements": []},
+                    quality_status="HOLD", intake_source_review={"consulted_records": ["abc"]},
+                    ledger=[{"phase": "intake", "charge_basis": "full_reservation_uncertain"}],
+                )
+                value["budget"]["uncertain_reservation_usd"] = 0.73
+            return value
+
+    client = PendingScope(analyzed=True)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        for _ in range(2):
+            tree, restore = setup(render, monkeypatch, client)
+            with tree.client:
+                await restore()
+                assert "avoid a duplicate charge" in tree.text
+                assert not any(
+                    m in {"prepare_intake", "authorize_run", "start_run"} for m, _ in client.calls
+                )
+
+    asyncio.run(check())
 
 
 def test_pending_source_receipt_persists_on_reopen_and_two_continue_clicks(render, monkeypatch):
