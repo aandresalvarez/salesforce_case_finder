@@ -209,15 +209,26 @@ def render(*, run_id: str | None = None) -> None:
         status.text = ERROR_TEXT.get(getattr(error, "code", ""), str(error))
         save_status.text = "Check the message above. Your previously saved work is preserved."
 
+    def saved_review_only() -> bool:
+        view = model["view"] or {}
+        result = model["result"] or {}
+        return bool(view.get("pending_review_receipt") or pending_review_receipt(result)
+                    or (view.get("execution_status") == "INTERRUPTED" and view.get("confirmed")
+                        and result.get("packages") and not result.get("review_membership_pending")
+                        and not controller().state.get("review_scope_handoff")))
+
     def busy(value: bool) -> None:
         model["busy"] = value
         frozen = bool(model["view"] and model["view"].get("phase") == "PREPARED")
+        read_only = saved_review_only()
+        source_actions.set_visibility(not read_only)
+        analyze.set_visibility(not read_only)
         for control in [request, upload, notes_button]:
-            control.set_enabled(not value and not frozen)
+            control.set_enabled(not value and not frozen and not read_only)
         new.set_enabled(not value)
-        analyze.set_enabled(not value and not pending_scope_receipt(model["result"] or {})
-                            and not (model["view"] or {}).get("pending_review_receipt")
-                            and not pending_review_receipt(model["result"] or {}))
+        analyze.set_enabled(
+            not value and not read_only and not pending_scope_receipt(model["result"] or {})
+        )
         for panel in [attachments, questions, decisions, scope, recovery]:
             readonly_summary = (
                 frozen and model["view"].get("confirmed")
@@ -444,6 +455,7 @@ def render(*, run_id: str | None = None) -> None:
         state = controller().state
         ready = bool(model["view"] and model["view"].get("phase") == "PREPARED"
                      and model["view"].get("confirmed") and state.get("confirmed"))
+        read_only = saved_review_only()
         for panel in (attachments, questions, decisions, scope):
             panel.clear()
         with attachments:
@@ -457,7 +469,7 @@ def render(*, run_id: str | None = None) -> None:
                             else "No readable text — add a transcription or readable copy"
                             if not source.get("transcription") and not source.get("segments")
                             else "Included in confirmed scope"
-                            if ready
+                            if ready or (read_only and state.get("confirmed"))
                             else "Included in analysis"
                             if state.get("analysis") and not state.get("analysis_stale")
                             else "Included · AI will review"
@@ -468,10 +480,14 @@ def render(*, run_id: str | None = None) -> None:
                                 "Extraction has limitations. View source for details."
                             ).classes("text-xs text-amber-800")
                     ui.button(
-                        "View source", on_click=lambda s=source: preview(s, readonly=ready)
+                        "View source",
+                        on_click=lambda s=source: preview(s, readonly=ready or read_only),
                     ).props("flat no-caps")
-        if ready:
-            with scope, ui.expansion("Confirmed research scope").classes("c360-card w-full"):
+        if ready or read_only:
+            heading = (
+                "Confirmed research scope" if state.get("confirmed") else "Saved research scope"
+            )
+            with scope, ui.expansion(heading).classes("c360-card w-full"):
                 summary = state.get("summary") or {}
                 for key, label in SCOPE_LABELS.items():
                     ui.label(label).classes("font-medium")
@@ -496,7 +512,8 @@ def render(*, run_id: str | None = None) -> None:
                         title = researcher_text(q, fallback=f"Saved response {number}")
                         ui.label(title).classes("font-medium")
                         ui.label(q["answer"]).classes("whitespace-pre-wrap")
-            analyze.text = "Start SQL author"
+            if ready:
+                analyze.text = "Start SQL author"
             busy(model["busy"])
             return
         with questions:
@@ -1004,7 +1021,7 @@ def render(*, run_id: str | None = None) -> None:
             if receipt and not pending_review_receipt(result):
                 budget.text = (
                     "A later review has a pending charge. "
-                    "The original draft’s remaining budget is out of date."
+                    "The remaining budget shown on the original draft is out of date."
                 )
             step = str(last["phase"]).split("-part-")
             part = step[-1].split("-")[0] if len(step) == 2 else ""
@@ -1137,6 +1154,11 @@ def render(*, run_id: str | None = None) -> None:
     async def launch(action="analyze", *, confirm_only: bool = False,
                      saved_sql: dict | None = None) -> None:
         if model["busy"]:
+            return
+        if saved_review_only() and (
+            not saved_sql or not confirm_only or (model["view"] or {}).get("pending_review_receipt")
+            or pending_review_receipt(model["result"] or {})
+        ):
             return
         if not (request.value or "").strip():
             status.text = "Enter a request to begin."

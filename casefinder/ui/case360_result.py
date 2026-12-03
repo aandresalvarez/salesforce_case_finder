@@ -123,6 +123,8 @@ def current_dry_run_status(result: dict) -> str:
         if not checked:
             return "Not verified for every output"
         checks.append(checked.get("objective", {}).get("dry", {}))
+    if all(check.get("sent") is False for check in checks):
+        return "Not submitted in this run"
     return "Passed for this SQL and all outputs" if all(
         c.get("valid") is True and c.get("sent") is True for c in checks
     ) else "Needs attention — see Checks"
