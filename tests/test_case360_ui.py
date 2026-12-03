@@ -27,6 +27,41 @@ def test_completed_hold_does_not_appear_approved(render):
     assert "Run query" not in tree.button_labels()
 
 
+def test_missing_source_values_open_the_pending_checks_with_grouped_analyst_details(render):
+    field = "project.shc_clarity_filtered_latest.loan.return_code"
+    missing = {"kind": "required_filter", "status": "NEEDS_EVIDENCE", "lookup_field": field,
+               "lookup": {"status": "MISSING_CATALOG", "options": [{"catalog": "shc.zc_return"}]}}
+    choices = [{"catalog": "lpch.zc_first"}, {"catalog": "lpch.zc_second"}]
+    unclear = dict(missing, lookup_field="project.lpch_clarity_filtered_latest.loan.state",
+                   lookup={"status": "AMBIGUOUS_LOOKUP", "options": choices})
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD", "stop_reason": "Frozen evidence incomplete",
+              "unresolved_obligations": [missing, missing, unclear],
+              "pending_decisions": [{"question": "How long is the loan period?"}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "Pending"
+    assert "No SQL was drafted in this attempt." in tree.text
+    assert "researcher does not need to supply database codes" in tree.text
+    assert "How long is the loan period?" in tree.text
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count(field) == 1
+    assert "shc.zc_return" in labels and "lpch.zc_first" in labels and "lpch.zc_second" in labels
+    assert "Frozen evidence incomplete" in labels
+    assert "Experimental draft for human review" not in tree.text
+
+
+def test_source_gaps_do_not_replace_an_available_saved_draft(render):
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD", "packages": [
+                  {"version": 1, "package": {"cohort": {"sql": "SELECT 1 AS library_id"}}}],
+              "unresolved_obligations": [{"kind": "required_filter", "status": "NEEDS_EVIDENCE",
+                  "lookup_field": "t.state", "lookup": {"status": "MISSING_CATALOG"}}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    assert "SELECT 1 AS library_id" in tree.text
+    assert "No SQL was drafted" not in tree.text
+
+
 def test_saved_preparation_can_open_review_before_analysis(render):
     tree = render(lambda: case360_page.render_result({"contract": {"case_id": "DRAFT"}}))
     assert "does not have an analysis result yet" in tree.text

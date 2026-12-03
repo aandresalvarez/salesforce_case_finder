@@ -212,28 +212,75 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
     ui.timer(0, load, once=True)
 
 
+def pending_filter_sources(result: dict) -> dict[str, dict]:
+    """Group verified dependency reports for the analyst. Keep the full record below."""
+    if result.get("packages") or result.get("scope_confirmation_required"):
+        return {}
+    pending = {}
+    for row in result.get("unresolved_obligations") or []:
+        if not isinstance(row, dict) or row.get("kind") != "required_filter":
+            continue
+        field, lookup = row.get("lookup_field"), row.get("lookup")
+        if (row.get("status") == "NEEDS_EVIDENCE" and isinstance(field, str) and field
+                and isinstance(lookup, dict) and isinstance(lookup.get("status"), str)):
+            pending.setdefault(field, lookup)
+    return pending
+
+
+def _render_filter_sources(sources: dict[str, dict]) -> None:
+    explanations = {
+        "MISSING_CATALOG": "The local resources lack codes and labels for this reference table.",
+        "AMBIGUOUS_LOOKUP": "Several reference tables could apply. Check which one to use.",
+        "MISSING_EPIC_DEFINITION": "The local Epic documentation does not cover this table.",
+        "MISSING_SOURCE_COLUMN": "The local schema does not contain this field.",
+        "IMPORTED": "The available definitions are incomplete or conflict with each other.",
+        "OUTSIDE_CLARITY": "This source needs its own verified code mapping.",
+        "NO_DOCUMENTED_LOOKUP": "No reference table could be verified for this field at this site.",
+    }
+    with ui.column().classes("c360-card w-full gap-3"):
+        ui.label("Source verification needed").classes("c360-card-title")
+        ui.label("Your study answers are saved. The beta could not verify which stored values "
+                 "match the study rules. No SQL was drafted in this attempt.")
+        ui.label("Check the source details before retrying. The researcher does not need "
+                 "to supply database codes.")
+        with ui.expansion(f"Source details for the analyst · {len(sources)}").classes("w-full"):
+            for field, lookup in sources.items():
+                ui.label(field).classes("font-medium break-all")
+                ui.label(explanations.get(lookup["status"], "Check the saved source evidence."))
+                for item in lookup.get("options") or []:
+                    if isinstance(item, dict) and item.get("catalog"):
+                        ui.label(str(item["catalog"])).classes("break-all text-sm")
+
+
 def _render_original_result(result: dict, run_id: str | None, reference: dict | None) -> None:
     if not result.get("execution_status"):
         ui.label("This request does not have an analysis result yet.")
         ui.link("Continue your saved request", "/case360")
         return
-    ui.label("Dry run: " + current_dry_run_status(result)).classes("cf-h2")
-    ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
-    ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
-    ui.label("Experimental draft for human review. Compilation is not approval.")
-    if result.get("stop_reason"):
+    sources = pending_filter_sources(result)
+    if sources:
+        _render_filter_sources(sources)
+    else:
+        ui.label("Dry run: " + current_dry_run_status(result)).classes("cf-h2")
+        ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
+        ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
+        ui.label("Experimental draft for human review. Compilation is not approval.")
+    if result.get("stop_reason") and not sources:
         ui.label("Stopped: " + str(result["stop_reason"]))
     if (run_id and reference and result.get("packages")
             and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
         render_saved_sql_review(result, run_id, reference)
     if result.get("mode", "synthetic").startswith("synthetic"):
         ui.label("Synthetic evidence and responses.")
-    ui.label("Judge evaluation has not been run.")
-    ui.label("Real provider calls: " + str(result.get("real_provider_calls", 0)))
+    if not sources:
+        ui.label("Judge evaluation has not been run.")
+        ui.label("Real provider calls: " + str(result.get("real_provider_calls", 0)))
     with ui.tabs().classes("w-full") as tabs:
         for title in ("Requirements", "Evidence", "SQL", "Checks", "Review", "Pending", "Cost"):
             ui.tab(title)
     initial_tab = "SQL" if result.get("conversation") else "Requirements"
+    if sources:
+        initial_tab = "Pending"
     with ui.tab_panels(tabs, value=initial_tab).classes("w-full"):
         with ui.tab_panel("Requirements"):
             ui.label("Observed schema is not confirmed meaning or complete coverage.")
@@ -301,9 +348,22 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
             _json(result.get("reviews", []))
             _json(result.get("correctness_verdict"))
         with ui.tab_panel("Pending"):
-            _json(result.get("pending_decisions", []))
-            _json(result.get("unresolved_obligations", []))
+            if sources:
+                ui.label("The source checks above must be resolved before drafting.")
+                if result.get("pending_decisions"):
+                    _json(result["pending_decisions"])
+                with ui.expansion("Complete record of pending checks").classes("w-full"):
+                    ui.label(f"Execution {result['execution_status']} · "
+                             f"Quality {result['quality_status']}")
+                    if result.get("stop_reason"):
+                        ui.label(str(result["stop_reason"]))
+                    _json(result["unresolved_obligations"])
+            else:
+                _json(result.get("pending_decisions", []))
+                _json(result.get("unresolved_obligations", []))
         with ui.tab_panel("Cost"):
+            if sources:
+                ui.label("Real provider calls: " + str(result.get("real_provider_calls", 0)))
             if result.get("ledger_is_synthetic"):
                 ui.label("Simulated ledger; these are not newly incurred expenses.")
             _json(result.get("budget"))

@@ -125,6 +125,44 @@ def press(tree, label):
     tree.press(next(b for b in tree.buttons() if b.text == label))
 
 
+def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(render, monkeypatch):
+    class MissingReference(IntakeClient):
+        def view(self):
+            return {**super().view(), "execution_status": "FAILED"}
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(
+                    execution_status="FAILED", quality_status="HOLD",
+                    scope_confirmation_required=False, packages=[],
+                    unresolved_obligations=[{
+                        "kind": "required_filter", "status": "NEEDS_EVIDENCE",
+                        "lookup_field": "study.site.records.state",
+                        "lookup": {"status": "MISSING_CATALOG", "options": []},
+                    }],
+                )
+            return result
+
+    client = MissingReference(analyzed=True)
+    client.state["questions"][0].update(answer="At the first visit", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                assert "Drafting paused. Check the source details below." in tree.text
+                assert "Analysis stopped." not in tree.text
+                assert "Continue drafting SQL" not in tree.button_labels()
+        assert client.state["questions"][0]["answer"] == "At the first visit"
+        assert not any(m in {"intake_update", "prepare_intake", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_restores_request_and_shared_answer_across_audience_views(render, monkeypatch):
     client = IntakeClient(analyzed=True)
     tree, restore = setup(render, monkeypatch, client)

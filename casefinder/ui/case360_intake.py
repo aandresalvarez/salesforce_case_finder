@@ -25,7 +25,7 @@ from .case360_conversation import (
     render_sources,
 )
 from .case360_details import render_json
-from .case360_result import render_result
+from .case360_result import pending_filter_sources, render_result
 from .case360_sql_revisions import matching_validation, verified_revisions
 
 ERROR_TEXT = {
@@ -1098,6 +1098,8 @@ def render(*, run_id: str | None = None) -> None:
             if result.get("review_membership_pending")
             else ERROR_TEXT["INTAKE_RECEIPT_PENDING"]
             if pending_scope_receipt(result)
+            else "Drafting paused. Check the source details below. Your study answers are saved."
+            if pending_filter_sources(result)
             else "Review the questions, proposed decisions and scope summary."
             if result.get("scope_confirmation_required")
             else interrupted_sql_status(result)
