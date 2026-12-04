@@ -8,7 +8,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
-from .case360_details import render_json
+from .case360_details import render_json, review_receipt_message
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
@@ -101,8 +101,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             with panel:
                 if not proof.get("can_resume"):
                     if proof.get("code") == "REVIEW_RECEIPT_PENDING":
-                        ui.label("A review of this draft is missing its final receipt. "
-                                 "The reservation is retained. No request was sent.")
+                        ui.label("SQL review paused. The reservation is retained.")
+                        ui.label(review_receipt_message(proof))
                         return
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')

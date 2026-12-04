@@ -558,6 +558,24 @@ def test_continue_refreshes_a_receipt_that_arrived_while_the_page_was_open(rende
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("state, message", [
+    ("absent", "No response was saved"),
+    ("partial", "saved response is incomplete"),
+    ("unverified", "could not be verified"),
+    ("usage_verified", "verified usage"),
+])
+def test_review_receipt_message_only_displays_safe_receipt_details(state, message):
+    info = {"status": state, "sent_at": "2026-11-30T10:00:00.000Z",
+            "request_ref": "f" * 16, "body": "private notes", "sql": "SELECT private_id"}
+    text = flow.review_receipt_message({"receipt_check": info})
+    assert message in text and "No new request was sent" in text
+    assert "2026-11-30 10:00:00 UTC" in text and "Reference " + "f" * 16 in text
+    assert "private" not in text
+    info.update(request_ref="private field", sent_at="private notes")
+    assert "private" not in flow.review_receipt_message({"receipt_check": info})
+    assert "No verified receipt" in flow.review_receipt_message({})
+
+
 @pytest.mark.parametrize("later_attempt", [False, True])
 def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
         render, monkeypatch, later_attempt):
@@ -572,7 +590,9 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
         async def request(self, method, params=None, **kwargs):
             if method == "prepare_resume":
                 self.calls.append((method, params))
-                return {"can_resume": False, "code": "REVIEW_RECEIPT_PENDING"}
+                return {"can_resume": False, "code": "REVIEW_RECEIPT_PENDING",
+                        "receipt_check": {"status": "partial" if later_attempt else "absent",
+                                          "request_ref": "abcdef0123456789"}}
             return await super().request(method, params, **kwargs)
 
         async def artifact(self, run_id, reference):
@@ -613,6 +633,9 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
                 assert "Confirm scope only" not in tree.button_labels()
                 press(tree, "Check saved receipt")
                 await asyncio.sleep(0)
+                assert "Reference abcdef0123456789" in tree.text
+                assert ("saved response is incomplete" if later_attempt
+                        else "No response was saved") in tree.text
                 # Loading the latest revision can finish after the receipt check or reopen.
                 for callback in late_callbacks:
                     callback({"revision": 1}, None)

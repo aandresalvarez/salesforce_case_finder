@@ -24,7 +24,7 @@ from .case360_conversation import (
     progress_text,
     render_sources,
 )
-from .case360_details import render_json
+from .case360_details import render_json, review_receipt_message
 from .case360_result import pending_filter_sources, render_result
 from .case360_sql_revisions import matching_validation, verified_revisions
 
@@ -1032,8 +1032,11 @@ def render(*, run_id: str | None = None) -> None:
                          "Your SQL, answers and completed checks are saved. "
                          "Checking local receipts does not send a model request.")
                 ui.link("Open saved SQL and study decisions", "/case360/review")
+                details = ui.label("").props("role=status aria-live=polite").classes(
+                    "c360-detail-note"
+                )
                 ui.button(
-                    "Check saved receipt", on_click=lambda: continue_review(check_only=True)
+                    "Check saved receipt", on_click=lambda: continue_review(receipt_label=details)
                 ).props("outline no-caps")
         can_resume_original = bool(result.get("packages")) and interrupted and not pending_review
         if can_resume_original and not revision_notice:
@@ -1120,15 +1123,23 @@ def render(*, run_id: str | None = None) -> None:
             else "Request saved. Ready to analyze."
         )
 
-    async def continue_review(*, check_only: bool = False) -> None:
+    async def continue_review(*, receipt_label: ui.label | None = None) -> None:
         if model["busy"]:
             return
         busy(True)
         try:
             c = controller()
+            check_only = receipt_label is not None
+            checked_view = model["view"]
+            if receipt_label is not None:
+                receipt_label.text = "Checking this computer for the saved response…"
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
+            if checked_view is not model["view"]:
+                return
             if proof.get("code") == "REVIEW_RECEIPT_PENDING":
+                if receipt_label is not None:
+                    receipt_label.text = review_receipt_message(proof)
                 if not check_only and proof.get("pending_review_receipt"):
                     # Another review may have started after this page opened.
                     latest = await c.client.request("get_run", run_id=c.run_id)
@@ -1136,6 +1147,8 @@ def render(*, run_id: str | None = None) -> None:
                 status.text = ERROR_TEXT["REVIEW_RECEIPT_PENDING"]
                 return
             if not proof.get("can_resume"):
+                if receipt_label is not None:
+                    receipt_label.text = "The saved review could not be verified."
                 next_step = (
                     "Open saved SQL and study decisions to review the draft."
                     if model["result"] and model["result"].get("packages")
@@ -1156,6 +1169,8 @@ def render(*, run_id: str | None = None) -> None:
             )
             await inspect(view)
         except ERRORS as error:
+            if receipt_label is not None:
+                receipt_label.text = "The local receipt check could not finish."
             failure(error)
         finally:
             busy(False)
