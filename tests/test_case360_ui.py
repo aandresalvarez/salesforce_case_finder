@@ -364,3 +364,16 @@ def test_paid_request_requires_connection_budget_approval_and_separate_start(ren
         assert not buttons["Authorize this budget"].enabled
 
     asyncio.run(check())
+
+
+def test_dated_example_rows_are_marked_as_technical_leads(render):
+    from casefinder.ui.case360_result import _render_lookup_origin
+
+    record = {"status": "EXAMPLES_ONLY", "physical_table": "local.loan_categories",
+              "catalog": "site.labels", "observed_at": "2026-03-20", "key": "code",
+              "field": "loans.state", "examples": [["A", "Open"], ["Z", "Closed"]],
+              "evidence": {"possible_label_only": "loans.state_name"}}
+    screen = render(_render_lookup_origin, {"lookup_examples_only": record})
+    for expected in ("values to exclude", "relationship is unconfirmed", "A · Open",
+                     "Z · Closed", "2026-03-20", "loans.state → site.labels.code"):
+        assert expected in screen.text

@@ -240,6 +240,26 @@ def pending_filter_sources(result: dict) -> dict[str, dict]:
 
 def _render_lookup_origin(lookup: dict) -> None:
     """Distinguish a definition in the source repository from a deployed code mapping."""
+    sample = lookup.get("lookup_examples_only")
+    if isinstance(sample, dict) and sample.get("status") == "EXAMPLES_ONLY":
+        with ui.expansion("Dated code examples for the analyst").classes("w-full"):
+            ui.label("These examples may include values to exclude. Verify the link, "
+                     "coverage and dates before choosing a filter.")
+            ui.label(f"{sample.get('physical_table')} · {sample.get('observed_at')}").classes(
+                "text-sm break-all")
+            target = f"{sample.get('catalog')}.{sample.get('key')}"
+            ui.label(f"{sample.get('field')} → {target}").classes("text-sm break-all")
+            evidence = sample.get("evidence") or {}
+            if evidence.get("possible_label_only"):
+                ui.label("The schema suggests a matching label. The relationship is unconfirmed.")
+            if epic := evidence.get("epic"):
+                ui.label(f"Epic {epic['epic_snapshot']} · {epic['relationship_id']}")
+            if starr := evidence.get("starr"):
+                join = starr["join"]
+                ui.label(f"STARR {starr['revision'][:12]} · {join['path']} · line {join['line']}")
+                ui.label("Deployment of this version is unconfirmed.")
+            for code, label in sample.get("examples", []):
+                ui.label(f"{code} · {label}").classes("text-sm break-words")
     if isinstance(lookup.get("possible_label"), str):
         ui.label("Possible label in the same table. Check how it relates to the code.")
         ui.label(lookup["possible_label"]).classes("break-all text-sm")
