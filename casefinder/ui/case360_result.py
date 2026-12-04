@@ -14,8 +14,47 @@ from ..case360 import preferences, session
 from .case360_details import render_json
 
 
+def partial_requirements(result: dict) -> list[str]:
+    """Use the engine's persistent gaps, even if a model declares all items covered."""
+    if not result.get("packages"):
+        return []
+    plan = result.get("requirement_plan") or {}
+    partial = result.get("partial_draft") or plan.get("partial_draft") or {}
+    declared = result["packages"][-1].get("package", {}).get("unresolved_requirements", [])
+    ids = [*partial.get("requirement_ids", []), *(declared or [])]
+    for row in result.get("unresolved_obligations") or []:
+        if isinstance(row, dict) and row.get("kind") in {"required_filter", "required_predicate"}:
+            ids.extend(row.get("requirement_ids") or [])
+    return list(dict.fromkeys(rid for rid in ids if isinstance(rid, str) and rid.strip()))
+
+
+def _show_partial(result: dict) -> None:
+    ids = partial_requirements(result)
+    if not ids:
+        return
+    text = {row["id"]: row.get("statement", "") for row in
+            (result.get("contract") or {}).get("requirements", []) if isinstance(row, dict) and row.get("id")}
+    with ui.column().classes("w-full gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4"):
+        ui.label("Partial SQL draft · Hold").classes("font-semibold text-amber-950")
+        ui.label("Some criteria are unverified. The SQL may include the wrong people or return incorrect counts. "
+                 "A dry run checks compilation only.").classes("text-amber-950")
+        with ui.expansion(f"Criteria to check · {len(ids)}").classes("w-full"):
+            for rid in ids:
+                criterion = text.get(rid, "").split("Analyst answer: ")[-1]
+                ui.label(f"{rid} · {criterion}" if criterion else rid).classes("font-medium break-words")
+                reasons = dict.fromkeys(
+                    row["reason"] for row in result.get("unresolved_obligations") or []
+                    if isinstance(row, dict) and rid in (row.get("requirement_ids") or [])
+                    and isinstance(row.get("reason"), str) and row["reason"].strip()
+                )
+                for reason in reasons:
+                    ui.label(reason).classes("text-sm break-words")
+            ui.label("Check Pending for source details and Evidence for the records used to build this draft.")
+
+
 def render_first_draft(result: dict) -> None:
     package = result["packages"][0]
+    _show_partial(result)
     ui.label("First SQL draft · independent review pending")
     ui.code(package["package"]["cohort"]["sql"], language="sql")
     for delivery in package.get("deliveries", []):
@@ -583,11 +622,15 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
     if sources:
         _render_filter_sources(sources)
     else:
+        _show_partial(result)
         ui.label("Dry run: " + current_dry_run_status(result)).classes("cf-h2")
         ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
         ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
         ui.label("Experimental draft for human review. Compilation is not approval.")
-    if result.get("stop_reason") and not sources:
+    if result.get("stop_reason") and not sources and not (
+        result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
+        and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
+    ):
         ui.label("Stopped: " + str(result["stop_reason"]))
     if result.get("archived_read_only"):
         ui.label("Archived SQL · Review paused").classes("cf-h2")

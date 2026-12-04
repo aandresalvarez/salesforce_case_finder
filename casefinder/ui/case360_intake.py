@@ -25,7 +25,7 @@ from .case360_conversation import (
     render_sources,
 )
 from .case360_details import render_json, review_receipt_message
-from .case360_result import pending_filter_sources, render_result
+from .case360_result import partial_requirements, pending_filter_sources, render_result
 from .case360_sql_revisions import matching_validation, verified_revisions
 
 ERROR_TEXT = {
@@ -1110,6 +1110,8 @@ def render(*, run_id: str | None = None) -> None:
             if result.get("scope_confirmation_required")
             else interrupted_sql_status(result)
             if result.get("packages") and interrupted
+            else "Partial SQL draft saved. Check the unresolved criteria before use."
+            if partial_requirements(result)
             else "Continue drafting from the saved response." if draft_cut
             else ERROR_TEXT["SOURCE_RECEIPT_PENDING"]
             if interrupted_source_review(result) and measured

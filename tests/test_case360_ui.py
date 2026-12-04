@@ -27,6 +27,35 @@ def test_completed_hold_does_not_appear_approved(render):
     assert "Run query" not in tree.button_labels()
 
 
+def test_partial_source_warning_survives_compilation_reopen_and_an_optimistic_review(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import current_dry_run_status, partial_requirements, render_first_draft, render_result
+
+    sql = "WITH items AS (SELECT 1 AS id) SELECT id FROM items"
+    draft = {"package": {"cohort": {"sql": sql}, "unresolved_requirements": []},
+             "package_sha256": "a" * 64, "deliveries": []}
+    partial = {"schema": "case360_partial_draft/1", "status": "NEEDS_EVIDENCE", "requirement_ids": ["R2"]}
+    gap = {"kind": "required_filter", "requirement_ids": ["R2"], "reason": "Missing status code list."}
+    original = {"execution_status": "RUNNING", "quality_status": "HOLD", "packages": [draft],
+                "partial_draft": partial, "unresolved_obligations": [gap, gap], "real_provider_calls": 0,
+                "contract": {"requirements": [{"id": "R2", "statement": "Only include posted orders."}]}}
+    initial = render(lambda: render_first_draft(original))
+    assert "Partial SQL draft · Hold" in initial.text
+    assert "Only include posted orders." in initial.text and "Missing status code list." in initial.text
+    saved = {**original, "execution_status": "COMPLETED", "reviews": [{"verdict": "all_covered"}],
+             "validations": [{"package_sha256": draft["package_sha256"], "cohort_check": {
+                 "cohort_sha256": hashlib.sha256(sql.encode()).hexdigest(),
+                 "objective": {"dry": {"valid": True, "sent": True}}}}]}
+    assert current_dry_run_status(saved).startswith("Passed")
+    reopened = render(lambda: render_result(saved))
+    assert "Partial SQL draft · Hold" in reopened.text
+    assert "A dry run checks compilation only." in reopened.text
+    assert partial_requirements(saved) == ["R2"]
+    assert partial_requirements({"packages": [draft], "requirement_plan": {"partial_draft": partial}}) == ["R2"]
+    assert not partial_requirements({"packages": [draft]})
+
+
 def test_missing_source_values_open_the_pending_checks_with_grouped_analyst_details(render):
     field = "project.shc_clarity_filtered_latest.loan.return_code"
     missing = {"kind": "required_filter", "status": "NEEDS_EVIDENCE", "lookup_field": field,

@@ -413,11 +413,13 @@ def render(*, run_id: str | None = None) -> None:
                         state["continue_controls"].append(next_button)
             elif "execution_status" in result:
                 stage(2 if result.get("packages") else 1)
-                from .case360_result import current_dry_run_status
+                from .case360_result import current_dry_run_status, partial_requirements
 
                 compiled = current_dry_run_status(result) == "Passed for this SQL and all outputs"
                 if view.get("sql_revisions_artifact"):
                     status.text = "Review the checks for your selected SQL version below."
+                elif partial_requirements(result):
+                    status.text = "Partial SQL draft saved. Check the unresolved criteria before use."
                 elif result["execution_status"] != "COMPLETED":
                     status.text = "Analysis stopped. Your request and saved work are preserved."
                 elif result.get("packages") and compiled:
