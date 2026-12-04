@@ -229,6 +229,39 @@ def pending_filter_sources(result: dict) -> dict[str, dict]:
     return pending
 
 
+def _render_lookup_origin(lookup: dict) -> None:
+    """Distinguish a definition in the source repository from a deployed code mapping."""
+    if isinstance(lookup.get("possible_label"), str):
+        ui.label("Possible label in the same table. Check how it relates to the code.")
+        ui.label(lookup["possible_label"]).classes("break-all text-sm")
+    source = lookup.get("projection")
+    if not isinstance(source, dict) or not source.get("field") or not source.get("revision"):
+        return
+    ui.label("The STARR definition reads this field from Clarity. "
+             "Check the deployed version before using these values.")
+    ui.label(str(source["field"])).classes("break-all text-sm")
+    join = source.get("join")
+    if isinstance(join, dict) and join.get("field") and join.get("key"):
+        ui.label("This field contains a label. Check the code used to look it up.")
+        ui.label(f"{join['field']} → {join['key']}").classes("break-all text-sm")
+    note = {
+        "IMPORTED": "This snapshot has a dictionary for the Clarity field. "
+                    "Its codes still need verification for the derived field.",
+        "MISSING_CATALOG": "This snapshot lacks the code list linked to the Clarity field.",
+        "AMBIGUOUS_LOOKUP": "Several dictionaries may apply. Verify the link for this site.",
+    }.get(source.get("lookup_status"))
+    if note:
+        ui.label(note)
+    for item in source.get("catalogs") or []:
+        if isinstance(item, dict) and item.get("catalog"):
+            ui.label(str(item["catalog"])).classes("break-all text-sm")
+    ui.label(f"STARR revision {source['revision']}").classes("break-all text-xs")
+    for entry in [*(source.get("citations") or []), join]:
+        if isinstance(entry, dict) and entry.get("path"):
+            line = f" · line {entry['line']}" if entry.get("line") else ""
+            ui.label(f"{entry['path']}{line}").classes("break-all text-xs")
+
+
 def _render_filter_sources(sources: dict[str, dict], *, saved_sql: bool = False) -> None:
     explanations = {
         "MISSING_CATALOG": "The local resources lack codes and labels for this reference table.",
@@ -253,6 +286,7 @@ def _render_filter_sources(sources: dict[str, dict], *, saved_sql: bool = False)
             for field, lookup in sources.items():
                 ui.label(field).classes("font-medium break-all")
                 ui.label(explanations.get(lookup["status"], "Check the saved source evidence."))
+                _render_lookup_origin(lookup)
                 for item in lookup.get("options") or []:
                     if isinstance(item, dict) and item.get("catalog"):
                         ui.label(str(item["catalog"])).classes("break-all text-sm")
@@ -309,6 +343,9 @@ def _render_contrasts(report: dict | None) -> None:
     unbound = report.get("unbound_fields") or []
     if not pending and not unbound:
         return
+    routes = report.get("source_routes") or {}
+    original = routes.get("status") == "ORIGINAL_SNAPSHOT"
+    sources = (routes.get("fields") or {}) if original else {}
     with ui.column().classes("w-full gap-1"):
         ui.label("Filters to check before using this draft").classes("font-semibold")
         ui.label("Check who qualifies separately from what counts for each participant.")
@@ -317,12 +354,20 @@ def _render_contrasts(report: dict | None) -> None:
                 if not rows:
                     continue
                 ui.label(title).classes("font-semibold")
+                if rows is unbound and original:
+                    ui.label("Source details reflect the snapshot used for this draft.")
+                elif rows is unbound and routes.get("status") == "UNVERIFIED_ORIGINAL_SOURCES":
+                    ui.label("The original source snapshot could not be verified. "
+                             "Check the mappings before relying on the filters.")
                 for item in rows:
                     path = f"{item.get('table', '')}.{item.get('column', '')}"
+                    lookup = sources.get(path) if rows is unbound else None
                     if column := item.get("output_column"):
                         path += f" → {column}"
                     ui.label(path).classes("break-all")
                     ui.label(reasons.get(item.get("reason"), "Check the local source evidence."))
+                    if isinstance(lookup, dict):
+                        _render_lookup_origin(lookup)
                 if rows is unbound:
                     ui.label("Confirm the mapping for this site before choosing codes. "
                              "These fields are suggestions for the analyst.")

@@ -86,6 +86,51 @@ def test_analyst_sees_cited_field_note_and_unverified_key_separately_from_codes(
     assert "Confirm scope" not in tree.button_labels()
 
 
+def test_saved_review_shows_only_cited_source_leads_from_the_original_snapshot(render):
+    from casefinder.ui.case360_result import _render_contrasts
+
+    origin = {"field": "shc.zc_state.name", "revision": "abc123", "deployment_verified": False,
+              "join": {"field": "shc.loans.state_c", "key": "shc.zc_state.code",
+                       "path": "loans.sql", "line": 24},
+              "lookup_status": "MISSING_CATALOG", "catalogs": [{"catalog": "shc.zc_state"}],
+              "citations": [{"path": "loans.sql", "line": 15}]}
+    routes = {"status": "ORIGINAL_SNAPSHOT",
+              "fields": {"common.loans.state": {"projection": origin},
+                         "common.other.state": {"possible_label": "other_table.name"}}}
+    report = {"schema": "case360_condition_contrasts/1", "items": [], "source_routes": routes,
+              "unbound_fields": [{"table": "common.loans", "column": "state",
+                                  "reason": "NO_INPUT"}]}
+    tree = render(lambda: _render_contrasts(report))
+    assert "snapshot used for this draft" in tree.text
+    assert "shc.zc_state.name" in tree.text and "shc.loans.state_c → shc.zc_state.code" in tree.text
+    assert "line 24" in tree.text and "line 15" in tree.text and "abc123" in tree.text
+    assert "lacks the code list" in tree.text and "other_table.name" not in tree.text
+    assert "Check the deployed version" in tree.text
+    assert not tree.button_labels()
+    routes["status"] = "UNVERIFIED_ORIGINAL_SOURCES"
+    missing = render(lambda: _render_contrasts(report))
+    assert "could not be verified" in missing.text
+    assert "shc.zc_state.name" not in missing.text
+    assert "no recorded value" in missing.text
+
+
+def test_projection_with_a_codebook_still_needs_verification_for_the_derived_field(render):
+    projection = {"field": "shc.receipts.state_c", "revision": "rev-4", "lookup_status": "IMPORTED",
+                  "deployment_verified": False, "catalogs": [{"catalog": "shc.zc_return"}]}
+    gap = {"kind": "required_filter", "status": "NEEDS_EVIDENCE",
+           "lookup_field": "common.receipts.state",
+           "lookup": {"status": "OUTSIDE_CLARITY", "projection": projection}}
+    other = dict(gap, lookup_field="shc.receipts.reason_c",
+                 lookup={"status": "MISSING_EPIC_DEFINITION",
+                         "possible_label": "shc.receipts.reason_name"})
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "unresolved_obligations": [gap, other]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert "shc.receipts.reason_name" in tree.text and "Possible label" in tree.text
+    assert "still need verification" in tree.text and "shc.zc_return" in tree.text
+    assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
+
+
 def test_analyst_sees_filters_for_the_latest_draft_only(render):
     old = {"schema": "case360_condition_contrasts/1", "items": [
         {"column": "old_value", "status": "UNKNOWN", "table": "old"}]}
