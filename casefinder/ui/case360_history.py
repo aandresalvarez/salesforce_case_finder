@@ -18,6 +18,7 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
     """Read consistent pages for this exact saved request. Discard incomplete results."""
     sources: list[dict] = []
     header = None
+    comparison = None
     while True:
         page = await client.request("check_saved_references", {**pins, "offset": len(sources)},
                                     run_id=run_id)
@@ -38,17 +39,21 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
                                             "source_map_sha256", "imported_at", "catalog_centers")}
         if header is not None and details != header:
             raise invalid
+        if "synthetic_comparison" in page:
+            if header is not None or not isinstance(page["synthetic_comparison"], dict):
+                raise invalid
+            comparison = page["synthetic_comparison"]
         header = details
         if (not page["sources"] and page["total"]) or (page["total"] and not page["has_examples"]):
             raise invalid
         sources.extend(page["sources"])
         if len(sources) == page["total"] and page.get("next_offset") is None:
-            return {**header, **pins, "sources": sources}
+            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison}
         if len(sources) >= page["total"] or page.get("next_offset") != len(sources):
             raise invalid
 
 
-def _offer_reference_check(client, run_id: str, view: dict) -> None:
+def _offer_reference_check(client, run_id: str, view: dict, package: dict | None = None) -> None:
     """Keep current evidence separate from what was known when the SQL was written."""
     pins = {"contract_sha256": view.get("contract_sha256"),
             "artifact_sha256": (view.get("artifact") or {}).get("sha256"),
@@ -79,6 +84,7 @@ def _offer_reference_check(client, run_id: str, view: dict) -> None:
             else:
                 message.text = "These references are for comparison. The saved review is unchanged."
             from .case360_conversation import render_code_leads
+            from .case360_result import _dictionary_pairs, render_dictionary_pairs
 
             with references:
                 ui.label("Installed references · " + result["imported_at"][:10] + " · "
@@ -91,6 +97,16 @@ def _offer_reference_check(client, run_id: str, view: dict) -> None:
                     ui.label("The saved request had no imported snapshot.")
                 if render_code_leads([result]) != result["total"]:
                     raise ValueError("Incomplete reference evidence.")
+                comparison = result["synthetic_comparison"]
+                if comparison is not None:
+                    pairs = _dictionary_pairs(comparison, package)
+                    if (not pairs or not comparison.get("package_sha256")
+                            or len(pairs) != len(comparison["dictionary_pairs"])):
+                        ui.label("The synthetic comparison could not be verified for this draft.")
+                    else:
+                        render_dictionary_pairs(pairs)
+                elif package:
+                    ui.label("No verified pair of synthetic examples is available for this draft.")
         except ERRORS as exc:
             if not button.is_deleted:
                 references.clear()
@@ -107,7 +123,8 @@ def _offer_reference_check(client, run_id: str, view: dict) -> None:
 
     button = ui.button("Check installed code references", on_click=refresh_references)
     button.props("flat no-caps")
-    message = ui.label("Compare local sources without changing the SQL or sending a model request.")
+    message = ui.label("Compare local sources and test available synthetic examples. "
+                       "This leaves the SQL unchanged and sends no model request.")
     message.classes("text-sm")
     references = ui.column().classes("w-full")
 
@@ -177,7 +194,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     from .case360_page import render_preparation, render_result
 
                     render_saved_code_leads(result)
-                    _offer_reference_check(c, run_id, view)
+                    versions = result.get("packages") or []
+                    _offer_reference_check(c, run_id, view, versions[-1] if versions else None)
                     if view.get("draft_available") and result.get("packages") and (
                         result.get("execution_status") == "RUNNING"
                         or view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}

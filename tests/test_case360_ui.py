@@ -131,6 +131,34 @@ def test_projection_with_a_codebook_still_needs_verification_for_the_derived_fie
     assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
 
 
+def test_replayed_code_effects_are_bound_to_the_actual_delivered_sql(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _dictionary_pairs, _render_contrasts
+
+    sql = "SELECT COUNT(loan_id) AS loan_count FROM loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    package = {"package_sha256": "a"*64, "deliveries": [{"id": "loans", "sql": sql,
+                                                        "sql_sha256": digest}]}
+    row = {"delivery_id": "loans", "sql_sha256": digest, "site": "SHC",
+           "reason": "NULL_TEST_ONLY", "status": "UNCHANGED_ON_SYNTHETIC_PAIR",
+           "rows_each": 1, "field": "loans.state_c", "catalog": "zc_states",
+           "observed_at": "2026-01-02", "requirement_ids": ["R1"], "check_id": "REVIEW_1",
+           "first": {"label": "Returned", "code": "R"}, "second": {"label": "Lost", "code": "L"},
+           "same_counts": {"loan_count": 1}, "pair_sha256": ["b"*64, "c"*64]}
+    report = {"schema": "case360_condition_contrasts/1", "dictionary_pairs": [row]}
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "Returned (R) → Lost (L)" in shown.text
+    assert "loan_count · 1 in both tests" in shown.text
+    assert digest[:12] in shown.text and "synthetic data only" in shown.text
+    assert not _dictionary_pairs({**report, "package_sha256": "f"*64}, package)
+    for changes in ({"pair_sha256": ["d"*64]*2}, {"rows_each": 2}, {"first": {}},
+                    {"sql_sha256": "e"*64}, {"same_counts": {"a": "invalid"}}):
+        assert not _dictionary_pairs({"dictionary_pairs": [{**row, **changes}]}, package)
+    package["deliveries"][0]["sql"] += " "
+    assert not _dictionary_pairs(report, package)
+
+
 def test_analyst_sees_filters_for_the_latest_draft_only(render):
     old = {"schema": "case360_condition_contrasts/1", "items": [
         {"column": "old_value", "status": "UNKNOWN", "table": "old"}]}

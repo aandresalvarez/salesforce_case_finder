@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import zipfile
 from collections.abc import Callable
 
@@ -350,8 +351,7 @@ def _latest_contrasts(result: dict) -> dict | None:
     return None
 
 
-def _field_usage(report: dict, package: dict | None) -> list[dict]:
-    """Bind each warning to the bytes of the delivery the analyst is viewing."""
+def _delivery_hashes(package: dict | None) -> dict[str, str]:
     checks = {}
     for delivery in (package or {}).get("deliveries", []):
         sql = delivery.get("sql")
@@ -359,10 +359,79 @@ def _field_usage(report: dict, package: dict | None) -> list[dict]:
             digest = hashlib.sha256(sql.encode()).hexdigest()
             if digest == delivery.get("sql_sha256"):
                 checks[delivery["id"]] = digest
+    return checks
+
+
+def _field_usage(report: dict, package: dict | None) -> list[dict]:
+    """Bind each warning to the bytes of the delivery the analyst is viewing."""
+    checks = _delivery_hashes(package)
     return [row for row in report.get("unresolved_field_usage") or []
             if isinstance(row, dict) and row.get("table") and row.get("delivery_id") in checks
             and row.get("sql_sha256") == checks[row["delivery_id"]]
             and (row.get("not_referenced") or row.get("null_test_only"))]
+
+
+def _dictionary_pairs(report: dict, package: dict | None) -> list[dict]:
+    """Treat optional comparisons as evidence for a particular delivery, never a verdict."""
+    pairs = report.get("dictionary_pairs")
+    if not package or not isinstance(pairs, list):
+        return []
+    if "package_sha256" in report and report["package_sha256"] != package.get("package_sha256"):
+        return []
+    hashes = _delivery_hashes(package)
+    safe = []
+    for row in pairs:
+        if not isinstance(row, dict) or row.get("status") != "UNCHANGED_ON_SYNTHETIC_PAIR":
+            continue
+        key = row.get("delivery_id")
+        if (not isinstance(key, str) or key not in hashes or row.get("sql_sha256") != hashes[key]
+                or row.get("rows_each") != 1 or row.get("site") not in ("SHC", "LPCH")
+                or row.get("reason") not in ("NULL_TEST_ONLY", "NOT_REFERENCED")
+                or not all(isinstance(row.get(k), str) and row[k]
+                           for k in ("field", "catalog", "observed_at", "check_id"))
+                or not isinstance(row.get("requirement_ids"), list) or not row["requirement_ids"]
+                or not all(isinstance(x, str) and x for x in row["requirement_ids"])
+                or not isinstance(row.get("same_counts"), dict)
+                or not all(type(v) is int for v in row["same_counts"].values())):
+            continue
+        digests = row.get("pair_sha256")
+        if (not isinstance(digests, list) or len(digests) != 2 or digests[0] == digests[1]
+                or not all(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h)
+                           for h in digests)):
+            continue
+        left, right = row.get("first"), row.get("second")
+        if not all(isinstance(x, dict) and all(isinstance(x.get(k), str) and x[k]
+                   for k in ("code", "label")) for x in (left, right)):
+            continue
+        if left["code"] != right["code"] and left["label"] != right["label"]:
+            safe.append(row)
+    return safe
+
+
+def render_dictionary_pairs(rows: list[dict]) -> None:
+    if not rows:
+        return
+    ui.label("Changing a code left the result unchanged").classes("font-semibold")
+    ui.label("The same SQL returned the same row in both local tests. Check whether the "
+             "study requires a different result. These tests use synthetic data only.")
+    for row in rows:
+        a, b = row["first"], row["second"]
+        label = f"{a['label']} ({a['code']}) → {b['label']} ({b['code']})"
+        with ui.expansion(label).classes("w-full"):
+            ui.label("The SQL only checks whether this field is empty."
+                     if row["reason"] == "NULL_TEST_ONLY" else
+                     "The SQL does not read this field.")
+            if row.get("input_added"):
+                ui.label("The saved example lacked this field. Both tests added it.")
+            for column, value in row["same_counts"].items():
+                ui.label(f"{column} · {value} in both tests").classes("text-sm break-all")
+            ui.label("Study requirements · " + ", ".join(row["requirement_ids"]))
+            ui.label(f"{row['field']} · {row['catalog']} · {row['observed_at'][:10]}").classes(
+                "text-sm break-all")
+            if row.get("deployment_verified") is False:
+                ui.label("The STARR definition is documented. Deployment is unconfirmed.")
+            ui.label(f"{row['delivery_id']} · SQL {row['sql_sha256'][:12]} · "
+                     f"{row['check_id']}").classes("text-sm break-all")
 
 
 def _render_field_usage(rows: list[dict]) -> None:
@@ -403,7 +472,8 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     pending = [item for item in report.get("items", []) if item.get("status") != "PASS"]
     unbound = report.get("unbound_fields") or []
     usage = _field_usage(report, package)
-    if not pending and not unbound and not usage:
+    pairs = _dictionary_pairs(report, package)
+    if not pending and not unbound and not usage and not pairs:
         return
     routes = report.get("source_routes") or {}
     original = routes.get("status") == "ORIGINAL_SNAPSHOT"
@@ -411,6 +481,7 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     with ui.column().classes("w-full gap-1"):
         ui.label("Filters to check before using this draft").classes("font-semibold")
         ui.label("Check who qualifies separately from what counts for each participant.")
+        render_dictionary_pairs(pairs)
         if usage:
             with ui.expansion("How the SQL uses the proposed fields").classes("w-full"):
                 _render_field_usage(usage)
