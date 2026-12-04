@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 
 from nicegui import ui
@@ -11,6 +12,104 @@ from ..case360 import session
 from .case360_details import render_json, review_receipt_message
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
+
+
+async def _installed_references(client, run_id: str, pins: dict) -> dict:
+    """Read consistent pages for this exact saved request. Discard incomplete results."""
+    sources: list[dict] = []
+    header = None
+    while True:
+        page = await client.request("check_saved_references", {**pins, "offset": len(sources)},
+                                    run_id=run_id)
+        invalid = ValueError("The installed reference check could not be verified.")
+        if (not isinstance(page, dict) or page.get("schema") != "case360_installed_references/1"
+                or any(page.get(k) != value for k, value in pins.items())
+                or page.get("remote_calls") != 0 or page.get("review_changed") is not False
+                or page.get("status") != "EXAMPLES_ONLY" or page.get("offset") != len(sources)
+                or type(page.get("total")) is not int or not 0 <= page["total"] <= 384
+                or not isinstance(page.get("sources"), list)
+                or type(page.get("has_examples")) is not bool
+                or not isinstance(page.get("imported_at"), str)
+                or not re.fullmatch("[0-9a-f]{64}", str(page.get("source_map_sha256")))
+                or (page.get("saved_snapshot") is not None
+                    and not re.fullmatch("[0-9a-f]{64}", str(page["saved_snapshot"])))):
+            raise invalid
+        details = {k: page.get(k) for k in ("total", "has_examples", "saved_snapshot",
+                                            "source_map_sha256", "imported_at", "catalog_centers")}
+        if header is not None and details != header:
+            raise invalid
+        header = details
+        if (not page["sources"] and page["total"]) or (page["total"] and not page["has_examples"]):
+            raise invalid
+        sources.extend(page["sources"])
+        if len(sources) == page["total"] and page.get("next_offset") is None:
+            return {**header, **pins, "sources": sources}
+        if len(sources) >= page["total"] or page.get("next_offset") != len(sources):
+            raise invalid
+
+
+def _offer_reference_check(client, run_id: str, view: dict) -> None:
+    """Keep current evidence separate from what was known when the SQL was written."""
+    pins = {"contract_sha256": view.get("contract_sha256"),
+            "artifact_sha256": (view.get("artifact") or {}).get("sha256"),
+            "snapshot_sha256": view.get("reference_snapshot")}
+    if ("check_saved_references" not in getattr(client, "capabilities", ())
+            or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                       for v in pins.values())):
+        return
+    busy = False
+
+    async def refresh_references() -> None:
+        nonlocal busy
+        if busy or button.is_deleted:
+            return
+        busy = True
+        button.disable()
+        references.clear()
+        message.text = "Checking the installed code references against your saved requirements…"
+        try:
+            result = await _installed_references(client, run_id, pins)
+            if button.is_deleted:
+                return
+            saved, current = result["saved_snapshot"], pins["snapshot_sha256"]
+            if not result["has_examples"]:
+                message.text = "The installed resources contain no code examples."
+            elif not result["sources"]:
+                message.text = "No installed code examples matched the saved requirements."
+            else:
+                message.text = "These references are for comparison. The saved review is unchanged."
+            from .case360_conversation import render_code_leads
+
+            with references:
+                ui.label("Installed references · " + result["imported_at"][:10] + " · "
+                         + current[:12]).classes("text-sm")
+                if saved == current:
+                    ui.label("The saved request used this same snapshot.")
+                elif saved:
+                    ui.label("The saved request used a different snapshot · " + saved[:12])
+                else:
+                    ui.label("The saved request had no imported snapshot.")
+                if render_code_leads([result]) != result["total"]:
+                    raise ValueError("Incomplete reference evidence.")
+        except ERRORS as exc:
+            if not button.is_deleted:
+                references.clear()
+                message.text = (
+                    "Wait for the active request to finish, then try again."
+                    if getattr(exc, "code", None) == "RUN_BUSY" else
+                    "Could not verify the saved request and installed references. "
+                    "Reopen the request and check the installed resources. Saved work is unchanged."
+                )
+        finally:
+            busy = False
+            if not button.is_deleted:
+                button.enable()
+
+    button = ui.button("Check installed code references", on_click=refresh_references)
+    button.props("flat no-caps")
+    message = ui.label("Compare local sources without changing the SQL or sending a model request.")
+    message.classes("text-sm")
+    references = ui.column().classes("w-full")
 
 
 def render_history(on_clear: Callable[[], None] | None = None) -> None:
@@ -78,6 +177,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     from .case360_page import render_preparation, render_result
 
                     render_saved_code_leads(result)
+                    _offer_reference_check(c, run_id, view)
                     if view.get("draft_available") and result.get("packages") and (
                         result.get("execution_status") == "RUNNING"
                         or view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}

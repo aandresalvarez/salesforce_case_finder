@@ -7,6 +7,67 @@ from casefinder.case360 import session
 from casefinder.ui import case360_close, case360_history
 
 
+def test_installed_references_stay_separate_and_fail_closed_across_pages(render, monkeypatch):
+    from nicegui import core
+
+    method = "check_saved_references"
+    client = SyntheticClient()
+    client.capabilities = []
+    pins = {"artifact_sha256": "a"*64, "contract_sha256": "b"*64, "snapshot_sha256": "c"*64}
+    view = {"contract_sha256": pins["contract_sha256"],
+            "artifact": {"sha256": pins["artifact_sha256"]},
+            "reference_snapshot": pins["snapshot_sha256"]}
+    assert not render(lambda: case360_history._offer_reference_check(client, "run", view)).buttons()
+    client.capabilities = [method]
+
+    def page(i):
+        src = "demo.shc_clarity_filtered_latest.loans"
+        ref = src.rpartition(".")[0] + ".zc_state"
+        col = f"state{i}_c"
+        book = {"field": src + "." + col, "status": "EXAMPLES_ONLY", "catalog": ref,
+                "physical_table": ref, "key": "state_c", "observed_at": "2026-02-01",
+                "examples": [["A", "Returned"]]}
+        row = {"table": src, "requirement_ids": ["R3"], "lookup_requirement_ids": {col: ["R3"]},
+               "lookup_examples_only": {col: book}}
+        return {**pins, "schema": "case360_installed_references/1", "saved_snapshot": "d"*64,
+                "total": 2, "status": "EXAMPLES_ONLY", "has_examples": True,
+                "sources": [row], "offset": i, "next_offset": None if i else 1,
+                "source_map_sha256": "e"*64, "imported_at": "2026-02-02", "remote_calls": 0,
+                "review_changed": False}
+
+    tree = render(lambda: case360_history._offer_reference_check(client, "run", view))
+    button = next(b for b in tree.buttons() if b.text == "Check installed code references")
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        for corrupt in (None, {"saved_snapshot": "f"*64}, {"sources": [{}]}, {"offset": 0},
+                        {"remote_calls": 1}, {"review_changed": True}, {"sources": []}):
+            async def read(method, params, *, run_id, changes=corrupt):
+                await asyncio.sleep(0)
+                i = params["offset"]
+                return {**page(i), **(changes if changes and i else {})}
+            client.request = AsyncMock(side_effect=read)
+            tree.press(button)
+            tree.press(button)
+            for _ in range(6):
+                await asyncio.sleep(0)
+            assert button.enabled
+            calls = client.request.await_args_list
+            assert len(calls) == 2
+            for i, call in enumerate(calls):
+                assert call.args == (method, {**pins, "offset": i})
+                assert call.kwargs == {"run_id": "run"}
+            labels = [el.text for el in tree.of_type("Label")]
+            if corrupt:
+                assert "A · Returned" not in labels
+                assert any("Could not verify" in label for label in labels)
+            else:
+                assert labels.count("A · Returned") == 2
+                assert any("different snapshot · dddddddddddd" in label for label in labels)
+                assert any("Installed references · 2026-02-02 · cccccccccccc" in t for t in labels)
+    asyncio.run(check())
+
+
 class SyntheticClient:
     def __init__(self):
         self.calls = []

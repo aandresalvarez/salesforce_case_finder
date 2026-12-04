@@ -143,7 +143,7 @@ def _complete_lead(book: dict) -> bool:
     return all(book.get(k) for k in ("physical_table", "observed_at", "key"))
 
 
-def render_code_leads(records: Iterable[dict]) -> None:
+def render_code_leads(records: Iterable[dict]) -> int:
     """Offer the analyst dated examples with their own field and requirement citations."""
     from .case360_result import _render_lookup_origin
 
@@ -180,7 +180,7 @@ def render_code_leads(records: Iterable[dict]) -> None:
                 seen.add(key)
                 leads.setdefault(catalog, []).append((book, ids, terms))
     if not leads:
-        return
+        return 0
     with ui.expansion(f"Code references for analysts · {len(leads)}").classes("w-full"):
         ui.label("These are possible sources. A label may describe something to exclude. "
                  "Check the institution, dates and meaning before using a code.")
@@ -191,6 +191,7 @@ def render_code_leads(records: Iterable[dict]) -> None:
                         ui.label("Matched words · " + ", ".join(terms))
                     ui.label("Study requirements · " + ", ".join(ids)).classes("c360-detail-note")
                     _render_lookup_origin({"lookup_examples_only": book})
+    return len(seen)
 
 
 def render_sources(preparation: dict) -> None:
