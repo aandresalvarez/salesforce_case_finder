@@ -1,11 +1,44 @@
 """Analyst flow through real NiceGUI elements; private transport is a synthetic double."""
 import asyncio
 import hashlib
+import json
 
 import pytest
 from nicegui import core
 
 from casefinder.ui import case360_conversation as flow
+
+
+def test_dated_labels_in_analyst_sources_are_scoped_to_their_field_and_center(render):
+    table = "demo.shc_clarity_filtered_latest.loans"
+    catalog = "demo.shc_clarity_filtered_latest.zc_states"
+    sample = {"status": "EXAMPLES_ONLY", "field": table + ".state_c",
+              "physical_table": catalog, "catalog": catalog, "key": "state_c",
+              "observed_at": "2026-01-01", "examples": [["A", "Open"], ["B", "Returned"]],
+              "evidence": {"possible_label_only": table + ".state_name"}}
+    row = {"table": table, "requirement_ids": ["R3", "R4"],
+           "lookup_examples_only": {"state_c": sample},
+           "matched_lookup_terms": {"state_c": ["open", "returned"]},
+           "lookup_requirement_ids": {"state_c": ["R3"]}}
+    wrong_site = {**sample, "catalog": catalog.replace("shc_", "lpch_"),
+                  "examples": [["C", "Other center"]]}
+    rows = [row, {**row, "lookup_examples_only": {"state_c": wrong_site}},
+            {**row, "lookup_requirement_ids": {"state_c": ["R99"]}},
+            {**row, "lookup_examples_only": {"another_c": sample}},
+            {**row, "matched_lookup_terms": None}, {**row, "table": None}]
+    content = [{"type": "text", "text": json.dumps({"sources": rows})}]
+    obs = {"tool": "source_map_lookup", "result": {"content": content}}
+    tree = render(lambda: flow.render_sources({"source_evidence": [obs]}))
+    # The full diagnostic JSON remains intact, including rejected evidence.
+    labels = "\n".join(label.text for label in tree.of_type("Label"))
+    assert labels.count("A · Open") == 1
+    assert "Other center" not in labels and "R99" not in labels
+    assert "Matched words · open, returned" in labels
+    assert "Study requirements · R3" in labels and "R4" not in labels
+    assert f"{table}.state_c → {catalog}.state_c" in labels
+    assert "relationship is unconfirmed" in labels
+    assert "2026-01-01" in labels
+    assert not tree.of_type("Radio")
 
 
 def test_landing_has_one_text_field_and_no_configuration(render, monkeypatch):

@@ -90,6 +90,49 @@ def progress_text(item: dict) -> str:
     return f"{verb} {tool}" + (f": {item['query']}" if item.get("query") else "")
 
 
+def render_code_leads(sources: list[dict]) -> None:
+    """Offer the analyst dated examples with their own field and requirement citations."""
+    from .case360_result import _render_lookup_origin
+
+    leads = {}
+    for row in sources:
+        table = row.get("table")
+        requirements = row.get("requirement_ids")
+        matched = row.get("matched_lookup_terms", {})
+        examples = row.get("lookup_examples_only")
+        origins = row.get("lookup_requirement_ids")
+        if (not isinstance(table, str) or table.count(".") != 2 or not all(table.split("."))
+                or not isinstance(requirements, list) or not isinstance(matched, dict)
+                or not isinstance(examples, dict) or not isinstance(origins, dict)):
+            continue
+        for name, book in examples.items():
+            ids = origins.get(name)
+            terms = matched.get(name, [])
+            if (not isinstance(book, dict) or book.get("status") != "EXAMPLES_ONLY"
+                    or book.get("field") != f"{table}.{name}"
+                    or not isinstance(terms, list) or not all(isinstance(t, str) for t in terms)
+                    or not isinstance(ids, list) or not ids
+                    or not all(isinstance(r, str) and r in requirements for r in ids)):
+                continue
+            catalog = book.get("catalog")
+            if (not isinstance(catalog, str) or not catalog.rpartition(".")[2]
+                    or catalog.rpartition(".")[0] != table.rpartition(".")[0]):
+                continue
+            leads.setdefault(catalog, []).append((book, ids, terms))
+    if not leads:
+        return
+    with ui.expansion(f"Code references for analysts · {len(leads)}").classes("w-full"):
+        ui.label("These are possible sources. A label may describe something to exclude. "
+                 "Check the institution, dates and meaning before using a code.")
+        for catalog, matches in sorted(leads.items()):
+            with ui.expansion(catalog).classes("w-full text-sm break-all"):
+                for book, ids, terms in matches:
+                    if terms:
+                        ui.label("Matched words · " + ", ".join(terms))
+                    ui.label("Study requirements · " + ", ".join(ids)).classes("c360-detail-note")
+                    _render_lookup_origin({"lookup_examples_only": book})
+
+
 def render_sources(preparation: dict) -> None:
     evidence = preparation.get("source_evidence") or {}
     if isinstance(evidence, list):
@@ -113,6 +156,7 @@ def render_sources(preparation: dict) -> None:
         names.append("Epic · " + str(row.get("table_name", "Document")))
     for row in evidence.get("repository_documents", []):
         names.append("STARR · " + str(row.get("path", row.get("id", "Definition"))))
+    render_code_leads(evidence.get("sources", []))
     with ui.expansion(f"Source candidates · {len(names)}", value=False).classes("w-full"):
         ui.label("Evidence from the imported snapshot. Availability and meaning "
                  "are checked during analysis.").classes("c360-detail-note")
