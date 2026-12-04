@@ -74,8 +74,10 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
 
                     ui.button("Open conversation", on_click=open_conversation)
                 if result:
+                    from .case360_conversation import render_saved_code_leads
                     from .case360_page import render_preparation, render_result
 
+                    render_saved_code_leads(result)
                     if view.get("draft_available") and result.get("packages") and (
                         result.get("execution_status") == "RUNNING"
                         or view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}

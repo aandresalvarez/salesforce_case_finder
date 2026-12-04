@@ -1,5 +1,6 @@
 """User decisions through real NiceGUI callbacks; no private runtime or data."""
 import asyncio
+import json
 from unittest.mock import AsyncMock
 
 from casefinder.case360 import session
@@ -184,10 +185,12 @@ def test_partial_review_shows_the_saved_sql_in_history(render, monkeypatch):
     from nicegui import core
 
     client = SyntheticClient()
-    client.rows[0].update(execution_status="RUNNING", draft_available=True, artifact={"sha256": "a" * 64})
+    client.rows[0].update(execution_status="RUNNING", draft_available=True,
+                          artifact={"sha256": "a" * 64})
     query = "SELECT sample_key FROM synthetic_samples"
     result = {"execution_status": "RUNNING", "packages": [
-        {"package": {"cohort": {"sql": query}}, "deliveries": [{"id": "counts", "sql": "SELECT 1"}]}]}
+        {"package": {"cohort": {"sql": query}},
+         "deliveries": [{"id": "counts", "sql": "SELECT 1"}]}]}
     client.artifact = AsyncMock(return_value=result)
     monkeypatch.setattr(session, "client", lambda: client)
     tree = render(case360_history.render_history)
@@ -205,4 +208,55 @@ def test_partial_review_shows_the_saved_sql_in_history(render, monkeypatch):
         assert any(getattr(el, "content", None) == query for el in tree.elements)
         assert not any("Resume verified" in label for label in tree.button_labels())
 
+    asyncio.run(check())
+
+
+def test_history_reads_saved_code_sources_once_and_never_borrows_another_runs_labels(
+    render, monkeypatch,
+):
+    from nicegui import core
+
+    client = SyntheticClient()
+    client.rows[0]["artifact"] = {"sha256": "d" * 64}
+    client.rows.append({**client.rows[0], "run_id": "run-other", "artifact": {"sha256": "e" * 64}})
+    src = "demo.shc_clarity_filtered_latest.loans"
+    ref = "demo.shc_clarity_filtered_latest.zc_state"
+    book = {"field": src + ".state_c", "status": "EXAMPLES_ONLY", "catalog": ref,
+            "physical_table": ref, "key": "state_c", "observed_at": "2026-01-01",
+            "examples": [["A", "Returned"]]}
+    record = {"sources": [{"table": src, "requirement_ids": ["R3"],
+                           "lookup_requirement_ids": {"state_c": ["R3"]},
+                           "lookup_examples_only": {"state_c": book}}]}
+    part = {"type": "text", "text": json.dumps(record)}
+    later = {"tool": "starr_prior_lookup", "result": {"content": [part]}}
+    first = {"tool": "source_map_lookup", "result": {"content": [
+        {"type": "text", "text": '{"sources":[]}'}, {"type": "text", "text": "invalid"},
+    ]}}
+    other = {"tool": "other_observation", "result": {"content": [part]}}
+    partial = {**book, "examples": [["A"]]}
+    broken = {"sources": [{**record["sources"][0], "lookup_examples_only": {"state_c": partial}}]}
+    bad = {"tool": "source_map_lookup",
+           "result": {"content": [{"type": "text", "text": json.dumps(broken)}]}}
+    client.artifact = AsyncMock(side_effect=[{"source_evidence": [first, later, later]},
+                                             {"source_evidence": [first, other, bad]}])
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+        await asyncio.sleep(0)
+        client.request = AsyncMock(side_effect=client.rows)
+        for row, expected in zip(client.rows, (1, 0), strict=True):
+            with tree.client:
+                tree.of_type("Select")[0].value = [row["run_id"]]
+            tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+            await asyncio.sleep(0)
+            texts = [el.text for el in tree.of_type("Label")]
+            assert texts.count("A · Returned") == expected
+            assert texts.count("Study requirements · R3") == expected
+        assert all(call.args[0] == "get_run" for call in client.request.await_args_list)
+        assert [call.args[0] for call in client.artifact.await_args_list] == [
+            "run-synthetic", "run-other",
+        ]
     asyncio.run(check())
