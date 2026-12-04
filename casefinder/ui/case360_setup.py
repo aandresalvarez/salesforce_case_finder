@@ -70,6 +70,8 @@ def render_budgets() -> None:
     )
     with ui.card().classes("w-full").props("flat bordered"):
         ui.label("Pilot budget").classes("cf-h2")
+        if saved.get("authorization_policy", {}).get("model_profile") == "neon_xhigh":
+            ui.label("Model · Gemini Neon XHIGH")
         ui.label(
             "A total budget for your account on this computer, shared across your requests. "
             "Usage is retained when you clear history or update the beta."

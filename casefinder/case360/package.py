@@ -256,11 +256,14 @@ def activate(root: Path) -> None:
                     (root / "release.json").read_bytes()).hexdigest()})
 
 
-def configure(context: Path, snapshot: str, principal: str, cap: float, route: str) -> None:
+def configure(context: Path, snapshot: str, principal: str, cap: float, route: str,
+              *, model_profile: str | None = None) -> None:
     value = json.loads(context.read_text())
     if snapshot and not re.fullmatch(r"[a-f0-9]{64}", snapshot):
         raise ValueError("Choose a verified resource snapshot SHA256.")
     policy = {"live_enabled": False, "max_paid_usd": 0}
+    if model_profile not in (None, "neon_xhigh"):
+        raise ValueError("Unknown pilot model profile.")
     if cap:
         if not (
             snapshot
@@ -277,7 +280,7 @@ def configure(context: Path, snapshot: str, principal: str, cap: float, route: s
             "route_verification_sha256": route,
         }
         previous = value.get("authorization_policy", {})
-        if (previous.get("model_profile") == "neon_xhigh"
+        if model_profile == "neon_xhigh" or (previous.get("model_profile") == "neon_xhigh"
                 and previous.get("expected_principal") == principal
                 and previous.get("route_verification_sha256") == route):
             policy["model_profile"] = "neon_xhigh"
