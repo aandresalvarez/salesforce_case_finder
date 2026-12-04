@@ -92,10 +92,11 @@ def test_ui_rejects_forged_or_incomplete_passing_check(change):
         matching_validation(record, checked)
 
 
+@pytest.mark.parametrize("archived", [False, True])
 @pytest.mark.parametrize(("kind", "heading"), [("cohort", "Clarify who qualifies"),
                                                 ("output", "Clarify the research output")])
 def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(
-    render, monkeypatch, kind, heading
+    render, monkeypatch, kind, heading, archived
 ):
     import asyncio
 
@@ -108,7 +109,7 @@ def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(
     async def submit(answers):
         submitted.append(answers)
 
-    check = {"kind": kind, "questions": [{"id": "boundary",
+    check = {"kind": kind, "archived_read_only": archived, "questions": [{"id": "boundary",
                             "question": "Count a visit on the end date?",
                             "example": "A participant visits on the last day.",
                             "options": ["Include the last day.", "Exclude the last day."],
@@ -121,6 +122,7 @@ def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(
         radio, = tree.of_type("Radio")
         assert radio.value is None
         button, = tree.buttons()
+        assert button.text == ("Save decision" if archived else "Save decision and continue")
         tree.press(button)
         await asyncio.sleep(0)
         assert not submitted and "Choose an answer" in tree.text
@@ -131,3 +133,15 @@ def test_membership_question_requires_a_deliberate_choice_and_saves_its_index(
         assert submitted == [[{"id": "boundary", "option": 0}]]
 
     asyncio.run(exercise())
+
+
+def test_archived_draft_retains_pending_reservation_without_suggesting_a_retry(render):
+    from casefinder.ui.case360_result import _render_original_result
+
+    result = {"archived_read_only": True, "execution_status": "FAILED", "quality_status": "HOLD",
+              "budget": {"uncertain_reservation_usd": 0.1234},
+              "packages": [{"package": {"cohort": {"sql": "SELECT 1"}}, "deliveries": []}]}
+    tree = render(_render_original_result, result, "run-local", {"sha256": "a" * 64})
+    assert "Archived SQL" in tree.text and "USD 0.123400" in tree.text
+    assert "No new call" in tree.text and "Analyst feedback" not in tree.text
+    assert any(node.content == "SELECT 1" for node in tree.of_type("Code"))

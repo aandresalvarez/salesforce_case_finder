@@ -215,7 +215,8 @@ def render_membership_questions(check: dict, submit) -> None:
             status.text = str(error)
             button.enable()
 
-    button = ui.button("Save decision and continue", on_click=save).props("unelevated no-caps")
+    action = "Save decision" if check.get("archived_read_only") else "Save decision and continue"
+    button = ui.button(action, on_click=save).props("unelevated no-caps")
 
 
 def render_versions(
@@ -273,7 +274,7 @@ def render_versions(
                                          run_id=run_id)
                     await load()
                 render_membership_questions(check, submit)
-            elif check["status"] in {"applied", "author_ready"}:
+            elif check["status"] in {"applied", "author_ready", "recorded"}:
                 ui.label("Saved study decisions").classes("cf-h2")
                 render_membership_decisions(check["decisions"])
                 if check["status"] == "author_ready":
@@ -283,7 +284,8 @@ def render_versions(
             last_package = next(reversed(result.get("packages", [])), None)
             if not records:
                 show_decision()
-                render_study_list(client, run_id, reference, last_package, None, 0, load)
+                if not result.get("archived_read_only"):
+                    render_study_list(client, run_id, reference, last_package, None, 0, load)
                 original()
                 return
             options = {0: "V1 · Original analysis and answers"}

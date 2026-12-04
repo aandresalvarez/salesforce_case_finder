@@ -89,7 +89,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                         if view["mode"] == "request" and not view.get("conversation"):
                             with ui.expansion("Edit as a new revision"):
                                 render_preparation(previous_run=run_id, draft=result["contract"])
-                if (view["mode"] == "request"
+                if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
                     ui.button("Check saved checkpoint", on_click=lambda: inspect_checkpoint(run_id))
         except ERRORS as error:

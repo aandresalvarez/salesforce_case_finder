@@ -436,7 +436,15 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("Experimental draft for human review. Compilation is not approval.")
     if result.get("stop_reason") and not sources:
         ui.label("Stopped: " + str(result["stop_reason"]))
-    if (run_id and reference and result.get("packages")
+    if result.get("archived_read_only"):
+        ui.label("Archived SQL · Review paused").classes("cf-h2")
+        ui.label("A saved decision stays with this request. The draft is unchanged. "
+                 "Execution cannot resume until the original run is verified.")
+        reserved = result.get("budget", {}).get("uncertain_reservation_usd")
+        if reserved:
+            ui.label(f"Pending provider reservation of USD {reserved:.6f}. "
+                     "No new call will be sent when you save an answer.")
+    elif (run_id and reference and result.get("packages")
             and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
         render_saved_sql_review(result, run_id, reference)
     elif result.get("packages"):
@@ -544,7 +552,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
             with ui.expansion("Runtime and SDK verification"):
                 _json(result.get("runtime_identity"))
                 _json(result.get("sdk_attestation"))
-    if run_id and reference:
+    if run_id and reference and not result.get("archived_read_only"):
         render_delivery_actions(result, run_id, reference)
 
 
