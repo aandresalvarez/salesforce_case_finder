@@ -1067,12 +1067,16 @@ def render(*, run_id: str | None = None) -> None:
                 ).props("unelevated no-caps")
             elif (not pending_review and not index and c.state.get("confirmed")
                   and view.get("confirmed") and view.get("phase") != "PREPARED"
-                  and len(result.get("packages") or []) == 1
+                  and result.get("packages")
+                  and (len(result["packages"]) == 1 or (
+                      "rebuild_current_package" in getattr(c.client, "capabilities", ())
+                      and result["packages"][-1].get("package", {}).get("cohort", {}).get("sql")))
                   and not result.get("review_membership_pending")
                   and "rebuild_original_sql" in getattr(c.client, "capabilities", ())):
                 original = {"revision": 0, "sha256": view["artifact"]["sha256"]}
                 ui.button(
-                    "Prepare a new draft from V1",
+                    "Prepare a new draft from V1" if len(result["packages"]) == 1
+                    else "Prepare a new draft from the current SQL",
                     on_click=lambda: launch("build", confirm_only=True, saved_sql=original),
                 ).props("unelevated no-caps")
             recovered = (

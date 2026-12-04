@@ -402,9 +402,10 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
     asyncio.run(check())
 
 
-def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch):
+@pytest.mark.parametrize("repaired", [False, True])
+def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch, repaired):
     class OriginalClient(IntakeClient):
-        capabilities = ("rebuild_original_sql", "local_scope_confirmation")
+        capabilities = ("rebuild_original_sql", "rebuild_current_package", "local_scope_confirmation")
 
         def view(self):
             return {**super().view(), "confirmed": True,
@@ -414,6 +415,9 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
                 result.update(packages=[{"package_sha256": "f" * 64}], execution_status="FAILED")
+                if repaired:
+                    result["packages"].append({"package_sha256": "e" * 64,
+                                               "package": {"cohort": {"sql": "SELECT 1"}}})
             return result
 
     client = OriginalClient(analyzed=True)
@@ -427,7 +431,7 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
         with tree.client:
             await restore()
             assert "Continue saved review" in tree.button_labels()
-            press(tree, "Prepare a new draft from V1")
+            press(tree, "Prepare a new draft from the current SQL" if repaired else "Prepare a new draft from V1")
             await asyncio.sleep(0)
             await restore()
             assert "Start SQL author" in tree.button_labels()
