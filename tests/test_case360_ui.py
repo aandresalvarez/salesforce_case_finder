@@ -86,6 +86,34 @@ def test_analyst_sees_cited_field_note_and_unverified_key_separately_from_codes(
     assert "Confirm scope" not in tree.button_labels()
 
 
+def test_analyst_sees_filters_for_the_latest_draft_only(render):
+    old = {"schema": "case360_condition_contrasts/1", "items": [
+        {"column": "old_value", "status": "UNKNOWN", "table": "old"}]}
+    current = {"schema": old["schema"], "items": [
+        {"column": "event_status", "table": "civic.classes", "output_column": "completed",
+         "reason": "COUNT_OR_ROW_NOT_PRESERVED", "status": "UNKNOWN"},
+        {"column": "proven", "table": "civic.members", "status": "PASS"}],
+        "unbound_fields": [{"column": "member_type", "table": "civic.members",
+                            "reason": "SINGLE_VALUE", "status": "UNKNOWN"}]}
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "conversation": {"waiting": False},
+              "packages": [{"package_sha256": "new", "package": {"cohort": {"sql": "SELECT 1"}}}],
+              "validations": [{"package_sha256": key, "semantic": {
+                  "checks": {"condition_contrasts": report}}} for key, report in
+                  [("old", old), ("new", current)]]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count("Filters to check before using this draft") == 1
+    assert "civic.classes.event_status → completed" in labels
+    assert "civic.members.member_type" in labels
+    assert "old.old_value" not in labels and "civic.members.proven" not in labels
+    assert "only one value" in tree.text and "same row" in tree.text
+    assert "Confirm scope" not in tree.button_labels()
+    result["validations"].append({"package_sha256": "new"})
+    assert "Filters to check" not in render(lambda: case360_page.render_result(result)).text
+
+
 def test_saved_preparation_can_open_review_before_analysis(render):
     tree = render(lambda: case360_page.render_result({"contract": {"case_id": "DRAFT"}}))
     assert "does not have an analysis result yet" in tree.text

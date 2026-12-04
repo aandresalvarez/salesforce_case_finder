@@ -188,6 +188,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             if discovery := record.get("reviewer_discovery"):
                 ui.label(f"Recovered {discovery['observations']} observations from "
                          f"{discovery['completed_rounds']} rounds of reviewer searches.")
+            if not _latest_contrasts(result):
+                _render_contrasts(record.get("condition_contrasts"))
             for output in record["outputs"]:
                 if output["all_null_fields"]:
                     ui.label(f"{output['id']} returns NULL in every checked branch for "
@@ -274,6 +276,58 @@ def _render_filter_sources(sources: dict[str, dict], *, saved_sql: bool = False)
                     ui.label("The relationship does not establish eligible values.")
 
 
+def _latest_contrasts(result: dict) -> dict | None:
+    packages = result.get("packages") or []
+    if not packages or not (key := packages[-1].get("package_sha256")):
+        return None
+    for validation in reversed(result.get("validations") or []):
+        if validation.get("package_sha256") == key:
+            checks = (validation.get("semantic") or {}).get("checks") or {}
+            return checks.get("condition_contrasts")
+    return None
+
+
+def _render_contrasts(report: dict | None) -> None:
+    """Keep study questions separate from gaps in the analyst's evidence."""
+    if not isinstance(report, dict) or report.get("schema") != "case360_condition_contrasts/1":
+        return
+    reasons = {
+        "NO_EXAMPLES": "No passing example covers the related requirements yet.",
+        "NO_INPUT": "The passing examples contain no recorded value for this field.",
+        "SINGLE_VALUE": "The passing examples use only one value for this field.",
+        "UNBOUND_VALUES": "The examples use several values. Check which local values qualify.",
+        "PREDICATE_UNVERIFIED": "Check whether the SQL applies the required filter.",
+        "NO_VERIFIED_ALTERNATIVE": "A second documented value is needed for this test.",
+        "UNBOUND_COUNT": "Identify which returned count this rule should change.",
+        "NO_ISOLATED_POSITIVE": "A qualifying example that isolates this rule is missing.",
+        "CONTROL_UNVERIFIED": "The local test could not verify the alternative value.",
+        "MEMBERSHIP_UNCHANGED": "Changing the category did not remove the participant.",
+        "COUNT_UNCHANGED": "Changing the category did not change the requested count.",
+        "COUNT_OR_ROW_NOT_PRESERVED": "Expected the same row with only this count at zero.",
+    }
+    pending = [item for item in report.get("items", []) if item.get("status") != "PASS"]
+    unbound = report.get("unbound_fields") or []
+    if not pending and not unbound:
+        return
+    with ui.column().classes("w-full gap-1"):
+        ui.label("Filters to check before using this draft").classes("font-semibold")
+        ui.label("Check who qualifies separately from what counts for each participant.")
+        with ui.expansion("See the evidence for each filter").classes("w-full"):
+            for rows, title in [(pending, "Study rules"), (unbound, "Possible fields to verify")]:
+                if not rows:
+                    continue
+                ui.label(title).classes("font-semibold")
+                for item in rows:
+                    path = f"{item.get('table', '')}.{item.get('column', '')}"
+                    if column := item.get("output_column"):
+                        path += f" → {column}"
+                    ui.label(path).classes("break-all")
+                    ui.label(reasons.get(item.get("reason"), "Check the local source evidence."))
+                if rows is unbound:
+                    ui.label("Confirm the mapping for this site before choosing codes. "
+                             "These fields are suggestions for the analyst.")
+
+
 def _render_original_result(result: dict, run_id: str | None, reference: dict | None) -> None:
     if not result.get("execution_status"):
         ui.label("This request does not have an analysis result yet.")
@@ -290,6 +344,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("Experimental draft for human review. Compilation is not approval.")
     if result.get("stop_reason") and not sources:
         ui.label("Stopped: " + str(result["stop_reason"]))
+    _render_contrasts(_latest_contrasts(result))
     if (run_id and reference and result.get("packages")
             and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
         render_saved_sql_review(result, run_id, reference)
