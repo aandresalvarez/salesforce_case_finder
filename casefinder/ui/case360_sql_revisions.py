@@ -188,6 +188,65 @@ def render_membership_decisions(decisions: list[dict]) -> None:
                      f'{ref["quote"]}').classes("c360-detail-note")
 
 
+def verified_count_preview(check: dict, package: dict, reference: dict) -> dict | None:
+    """Do not show a projection for a stale answer or a different delivery."""
+    p = check.get("count_preview")
+    if not isinstance(p, dict) or p.get("schema") != "case360_linked_count_preview/1":
+        return None
+    try:
+        answer, = check["decisions"]
+        original, = package["deliveries"]
+        if (check["status"] not in {"recorded", "author_ready"}
+                or p["status"] != "synthetic_only" or p["artifact_sha256"] != reference["sha256"]
+                or p["package_sha256"] != package["package_sha256"]
+                or p["parent_summary_sha256"] != original["sql_sha256"]
+                or hashlib.sha256(original["sql"].encode()).hexdigest() != original["sql_sha256"]
+                or type(p["option"]) is not int or p["option"] not in (0, 1)
+                or (p["decision_id"], p["option"], p["rule"])
+                != (answer["id"], answer["option"], answer["rule"])
+                or not isinstance(p["map_sha256"], str) or len(p["map_sha256"]) != 64
+                or not isinstance(p["assumptions"], list) or not p["assumptions"]
+                or not all(isinstance(s, str) and s.strip() for s in p["assumptions"])
+                or not isinstance(p["sources"], list) or not p["sources"]
+                or not all(isinstance(s["requirement"], str) and isinstance(s["quote"], str)
+                           for s in p["sources"])):
+            return None
+        for part in ("cohort", "summary"):
+            if (not p[part].strip()
+                    or hashlib.sha256(p[part].encode()).hexdigest() != p[part + "_sha256"]):
+                return None
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return None
+    return p
+
+
+def render_count_preview(check: dict, package: dict, reference: dict) -> None:
+    if "count_preview" not in check:
+        if check["status"] == "recorded":
+            ui.label("Decision saved. The archived SQL is unchanged. Its review is still paused.")
+        return
+    preview = verified_count_preview(check, package, reference)
+    if not preview:
+        ui.label("Decision saved. A matching count preview could not be verified. "
+                 "The original SQL is still available below.")
+        return
+    with ui.expansion("Count preview · Synthetic data only", value=True).classes("w-full"):
+        ui.label("HOLD · This local draft uses the saved answer and an analyst mapping. "
+                 "It has no dry run or independent review. The original SQL is unchanged.")
+        ui.label("Assumptions to check").classes("font-medium")
+        for item in preview["assumptions"]:
+            ui.label("• " + item)
+        with ui.expansion("Study evidence and mapping").classes("w-full"):
+            for source in preview["sources"]:
+                ui.label(f'{source["requirement"]} · {source["quote"]}')
+            ui.label("Mapping SHA-256 " + preview["map_sha256"])
+            ui.label("Original summary SHA-256 " + preview["parent_summary_sha256"])
+        for key, label in (("summary", "Summary SQL"), ("cohort", "Cohort SQL")):
+            with ui.expansion(label, value=key == "summary").classes("w-full"):
+                ui.label("SHA-256 " + preview[key + "_sha256"]).classes("c360-detail-note")
+                ui.code(preview[key], language="sql").classes("w-full")
+
+
 def render_membership_questions(check: dict, submit) -> None:
     ui.label("Clarify the research output" if check.get("kind") == "output"
              else "Clarify who qualifies").classes("cf-h2")
@@ -277,6 +336,8 @@ def render_versions(
             elif check["status"] in {"applied", "author_ready", "recorded"}:
                 ui.label("Saved study decisions").classes("cf-h2")
                 render_membership_decisions(check["decisions"])
+                if not records and last_package:
+                    render_count_preview(check, last_package, reference)
                 if check["status"] == "author_ready":
                     ui.link("Continue with the SQL author", "/case360")
 

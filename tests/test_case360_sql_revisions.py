@@ -145,3 +145,47 @@ def test_archived_draft_retains_pending_reservation_without_suggesting_a_retry(r
     assert "Archived SQL" in tree.text and "USD 0.123400" in tree.text
     assert "No new call" in tree.text and "Analyst feedback" not in tree.text
     assert any(node.content == "SELECT 1" for node in tree.of_type("Code"))
+
+
+def count_fixture():
+    def sha(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    package = {"package_sha256": "a" * 64,
+               "deliveries": [{"sql": "SELECT 1", "sql_sha256": sha("SELECT 1")}]}
+    ref = {"sha256": "b" * 64}
+    decision = {"id": "summary-count-session-assessment", "option": 1, "rule": "Count both."}
+    preview = {"schema": "case360_linked_count_preview/1", "status": "synthetic_only",
+               "artifact_sha256": ref["sha256"], "package_sha256": package["package_sha256"],
+               "decision_id": decision["id"], "option": 1, "rule": decision["rule"],
+               "parent_summary_sha256": sha("SELECT 1"), "map_sha256": "c" * 64,
+               "cohort": "SELECT 2", "cohort_sha256": sha("SELECT 2"),
+               "summary": "SELECT 3", "summary_sha256": sha("SELECT 3"),
+               "sources": [{"requirement": "scope", "quote": "Students only."}],
+               "assumptions": ["Check session labels."]}
+    return {"status": "recorded", "decisions": [decision], "count_preview": preview}, package, ref
+
+
+def test_offline_summary_is_distinct_from_the_archive_and_confers_no_pass(render):
+    from casefinder.ui.case360_sql_revisions import render_count_preview
+
+    tree = render(render_count_preview, *count_fixture())
+    assert "HOLD" in tree.text and "Check session labels." in tree.text
+    assert "Students only." in tree.text
+    assert set(tree.buttons()) == {item.copy_button for item in tree.of_type("Code")}
+    assert {item.content for item in tree.of_type("Code")} == {"SELECT 2", "SELECT 3"}
+
+
+@pytest.mark.parametrize("change", [
+    {"summary": "SELECT 8"}, {"cohort": "SELECT 9"}, {"rule": "Only one."}, {"option": 0},
+    {"parent_summary_sha256": "x"}, {"artifact_sha256": "x"}, {"package_sha256": "x"},
+    {"assumptions": []}, {"status": "unavailable"}, {"sources": [None]},
+])
+def test_invalid_preview_preserves_answer_and_displays_no_replacement_sql(render, change):
+    from casefinder.ui.case360_sql_revisions import render_count_preview
+
+    check, package, ref = count_fixture()
+    check["count_preview"].update(change)
+    tree = render(render_count_preview, check, package, ref)
+    assert "Decision saved" in tree.text and "could not be verified" in tree.text
+    assert not tree.of_type("Code")
