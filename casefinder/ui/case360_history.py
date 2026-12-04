@@ -84,7 +84,9 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
             else:
                 message.text = "These references are for comparison. The saved review is unchanged."
             from .case360_conversation import render_code_leads
-            from .case360_result import _dictionary_pairs, render_dictionary_pairs
+            from .case360_result import (
+                _dictionary_pairs, _event_dates, render_dictionary_pairs, render_event_dates,
+            )
 
             with references:
                 ui.label("Installed references · " + result["imported_at"][:10] + " · "
@@ -100,10 +102,13 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                 comparison = result["synthetic_comparison"]
                 if comparison is not None:
                     pairs = _dictionary_pairs(comparison, package)
-                    if (not pairs or not comparison.get("package_sha256")
-                            or len(pairs) != len(comparison["dictionary_pairs"])):
+                    dates = _event_dates(comparison, package)
+                    if (not (pairs or dates) or not comparison.get("package_sha256")
+                            or pairs != comparison.get("dictionary_pairs", [])
+                            or dates != comparison.get("event_dates", [])):
                         ui.label("The synthetic comparison could not be verified for this draft.")
                     else:
+                        render_event_dates(dates)
                         render_dictionary_pairs(pairs)
                 elif package:
                     ui.label("No verified pair of synthetic examples is available for this draft.")

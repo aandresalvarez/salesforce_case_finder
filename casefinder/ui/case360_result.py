@@ -408,6 +408,66 @@ def _dictionary_pairs(report: dict, package: dict | None) -> list[dict]:
     return safe
 
 
+def _event_dates(report: dict, package: dict | None) -> list[dict]:
+    """Show date evidence only for this delivery, with a complete row inventory."""
+    rows = report.get("event_dates")
+    if not package or not isinstance(rows, list) or len(rows) > 6:
+        return []
+    if "package_sha256" in report and report["package_sha256"] != package.get("package_sha256"):
+        return []
+    hashes = _delivery_hashes(package)
+    tallies = {"missing_column", "null_date", "invalid_date", "same_day", "different_days"}
+    for item in rows:
+        if not isinstance(item, dict) or item.get("status") != "CHECK_EVENT_DATE":
+            return []
+        target, counts = item.get("delivery_id"), item.get("coverage")
+        keys = item.get("requirement_ids")
+        if (not isinstance(target, str) or target not in hashes or hashes[target] != item.get("sql_sha256")
+                or not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys)
+                or not all(isinstance(item.get(k), str) and item[k] for k in ("epic_snapshot", "table"))
+                or not re.fullmatch("[0-9a-f]{64}", str(item.get("observation_sha256")))
+                or not isinstance(counts, dict) or set(counts) != tallies | {"fixtures", "rows"}
+                or not all(type(n) is int and n >= 0 for n in counts.values())
+                or counts["fixtures"] > counts["rows"] or bool(counts["fixtures"]) != bool(counts["rows"])
+                or sum(counts[k] for k in tallies) != counts["rows"]):
+            return []
+        a, b = item.get("planned"), item.get("alternative")
+        if not all(isinstance(field, dict) and field.get("type") in ("DATE", "DATETIME")
+                   and isinstance(field.get("column"), str)
+                   and re.fullmatch("[a-z_][a-z0-9_]{0,127}", field["column"])
+                   and isinstance(field.get("description"), str) and 0 < len(field["description"]) <= 320
+                   for field in (a, b)):
+            return []
+        if a["column"] == b["column"] or a["type"] != b["type"]:
+            return []
+    return rows
+
+
+def render_event_dates(rows: list[dict]) -> None:
+    if not rows:
+        return
+    ui.label("Check which date determines eligibility").classes("font-semibold")
+    for item in rows:
+        planned, other, coverage = item["planned"], item["alternative"], item["coverage"]
+        ui.label(f"The SQL reads {planned['column']}. The study wording also matches "
+                 f"{other['column']}, which the SQL does not read.").classes("break-all")
+        if not coverage["different_days"]:
+            ui.label("No passing whole-query test compared these dates on different days.")
+        with ui.expansion("Compare date definitions and test coverage").classes("w-full"):
+            for field in (planned, other):
+                ui.label(field["column"]).classes("font-semibold break-all")
+                ui.label(field["description"]).classes("text-sm")
+            ui.label(f"Synthetic tests with rows from this table · {coverage['fixtures']}")
+            ui.label(f"Rows missing a column · {coverage['missing_column']}   "
+                     f"Null date · {coverage['null_date']}   Invalid date · {coverage['invalid_date']}")
+            ui.label(f"Same day · {coverage['same_day']}   Different days · {coverage['different_days']}")
+            ui.label("Compare the study definition with the source. Test dates on opposite sides of "
+                     "a boundary and a missing date. Synthetic rows do not establish completeness in the hospital data.")
+            ui.label("Study requirements · " + ", ".join(item["requirement_ids"]))
+            ui.label(f"{item['table']} · Epic {item['epic_snapshot']} · SQL {item['sql_sha256'][:12]}").classes(
+                "text-sm break-all")
+
+
 def render_dictionary_pairs(rows: list[dict]) -> None:
     if not rows:
         return
@@ -473,7 +533,8 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     unbound = report.get("unbound_fields") or []
     usage = _field_usage(report, package)
     pairs = _dictionary_pairs(report, package)
-    if not pending and not unbound and not usage and not pairs:
+    dates = _event_dates(report, package)
+    if not pending and not unbound and not usage and not pairs and not dates:
         return
     routes = report.get("source_routes") or {}
     original = routes.get("status") == "ORIGINAL_SNAPSHOT"
@@ -481,6 +542,7 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     with ui.column().classes("w-full gap-1"):
         ui.label("Filters to check before using this draft").classes("font-semibold")
         ui.label("Check who qualifies separately from what counts for each participant.")
+        render_event_dates(dates)
         render_dictionary_pairs(pairs)
         if usage:
             with ui.expansion("How the SQL uses the proposed fields").classes("w-full"):

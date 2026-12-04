@@ -131,6 +131,38 @@ def test_projection_with_a_codebook_still_needs_verification_for_the_derived_fie
     assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
 
 
+def test_event_date_warning_follows_the_delivered_statement_and_test_inventory(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _event_dates, _render_contrasts
+
+    sql = "SELECT loan_date FROM loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    package = {"package_sha256": "a" * 64, "deliveries": [{"id": "loans", "sql": sql,
+                                                           "sql_sha256": digest}]}
+    counts = dict(fixtures=1, rows=2, missing_column=1, null_date=1, invalid_date=0,
+                  same_day=0, different_days=0)
+    row = dict(delivery_id="loans", sql_sha256=digest, requirement_ids=["period"],
+               table="library.loans", epic_snapshot="edition", observation_sha256="b" * 64,
+               planned=dict(column="loan_date", description="Book checkout.", type="DATE"),
+               alternative=dict(column="return_date", description="Library return.", type="DATE"),
+               status="CHECK_EVENT_DATE", coverage=counts)
+    report = dict(schema="case360_condition_contrasts/1", event_dates=[row])
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "The SQL reads loan_date" in shown.text and "return_date" in shown.text
+    assert "No passing whole-query test" in shown.text and digest[:12] in shown.text
+    assert "Book checkout." in shown.text and "Library return." in shown.text
+    assert not _event_dates({**report, "package_sha256": "c" * 64}, package)
+    changed = {**package, "deliveries": [{**package["deliveries"][0], "sql": sql + " LIMIT 1"}]}
+    assert not _event_dates(report, changed)
+    for invalid in (dict(rows=3), dict(fixtures=True), dict(null_date=-1), dict(fixtures=0)):
+        assert not _event_dates({"event_dates": [{**row, "coverage": {**counts, **invalid}}]}, package)
+    counts.update(missing_column=0, different_days=1)
+    verified = render(lambda: _render_contrasts(report, package))
+    assert "Different days · 1" in verified.text
+    assert "No passing whole-query test" not in verified.text
+
+
 def test_replayed_code_effects_are_bound_to_the_actual_delivered_sql(render):
     import hashlib
 
