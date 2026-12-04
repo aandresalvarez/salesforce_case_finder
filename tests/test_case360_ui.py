@@ -159,6 +159,36 @@ def test_analyst_sees_filters_for_the_latest_draft_only(render):
     assert "Filters to check" not in render(lambda: case360_page.render_result(result)).text
 
 
+def test_field_read_warnings_are_tied_to_the_delivery_bytes_and_do_not_require_a_verdict(render):
+    import hashlib
+
+    sql = "SELECT count(*) FROM classes WHERE state IS NOT NULL"
+    stamp = hashlib.sha256(sql.encode()).hexdigest()
+    delivery = {"id": "totals", "sql": sql, "sql_sha256": stamp}
+    row = {"delivery_id": "totals", "table": "civic.local.classes", "sql_sha256": stamp,
+           "null_test_only": ["state"], "not_referenced": ["kind", "program_id"]}
+    report = {"schema": "case360_condition_contrasts/1", "items": [], "unbound_fields": [],
+              "unresolved_field_usage": [row, dict(row, delivery_id="old-output"),
+                                         dict(row, sql_sha256="older", table="old_table")]}
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD",
+              "packages": [{"package_sha256": "latest", "deliveries": [delivery],
+                            "package": {"cohort": {"sql": "SELECT id FROM people"}}}],
+              "validations": [{"package_sha256": "latest", "semantic": {
+                  "checks": {"condition_contrasts": report}}}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    assert "totals · civic.local.classes" in tree.text
+    assert "only checks whether a value is present" in tree.text
+    assert "does not read these fields" in tree.text and "kind, program_id" in tree.text
+    # Raw diagnostics stay available separately in the Checks tab.
+    notices = "\n".join(label.text for label in tree.of_type("Label"))
+    assert "totals · civic.local.classes" in notices
+    assert "old_table" not in notices and "old-output" not in notices
+    delivery["sql"] += " LIMIT 1"
+    assert "only checks whether" not in render(lambda: case360_page.render_result(result)).text
+
+
 def test_saved_preparation_can_open_review_before_analysis(render):
     tree = render(lambda: case360_page.render_result({"contract": {"case_id": "DRAFT"}}))
     assert "does not have an analysis result yet" in tree.text

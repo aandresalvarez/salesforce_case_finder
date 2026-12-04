@@ -144,6 +144,9 @@ def verified_saved_review(record: dict, run_id: str, package: dict, reference: d
 def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
     """Show the local verdict for the exact original package that stopped in review."""
     package = result["packages"][-1]
+    current = _latest_contrasts(result)
+    with ui.column().classes("w-full gap-1") as notices:
+        _render_contrasts(current, package)
     client = session.client()
     if "review_saved_sql" not in getattr(client, "capabilities", ()):
         return
@@ -188,8 +191,14 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             if discovery := record.get("reviewer_discovery"):
                 ui.label(f"Recovered {discovery['observations']} observations from "
                          f"{discovery['completed_rounds']} rounds of reviewer searches.")
-            if not _latest_contrasts(result):
-                _render_contrasts(record.get("condition_contrasts"))
+            # The local review may supplement an older report with the draft's
+            # own evidence. Keep the existing warnings until verification succeeds.
+            recovered = record.get("condition_contrasts")
+            if (isinstance(recovered, dict) and recovered != current and
+                    recovered.get("schema") == "case360_condition_contrasts/1"):
+                notices.clear()
+                with notices:
+                    _render_contrasts(recovered, package)
             for output in record["outputs"]:
                 if output["all_null_fields"]:
                     ui.label(f"{output['id']} returns NULL in every checked branch for "
@@ -321,7 +330,39 @@ def _latest_contrasts(result: dict) -> dict | None:
     return None
 
 
-def _render_contrasts(report: dict | None) -> None:
+def _field_usage(report: dict, package: dict | None) -> list[dict]:
+    """Bind each warning to the bytes of the delivery the analyst is viewing."""
+    checks = {}
+    for delivery in (package or {}).get("deliveries", []):
+        sql = delivery.get("sql")
+        if isinstance(sql, str) and sql and delivery.get("id"):
+            digest = hashlib.sha256(sql.encode()).hexdigest()
+            if digest == delivery.get("sql_sha256"):
+                checks[delivery["id"]] = digest
+    return [row for row in report.get("unresolved_field_usage") or []
+            if isinstance(row, dict) and row.get("table") and row.get("delivery_id") in checks
+            and row.get("sql_sha256") == checks[row["delivery_id"]]
+            and (row.get("not_referenced") or row.get("null_test_only"))]
+
+
+def _render_field_usage(rows: list[dict]) -> None:
+    if not rows:
+        return
+    ui.label("The draft lists possible sources for unresolved rules. "
+             "Check which field actually decides each rule. Some fields are alternatives.")
+    for row in rows:
+        ui.label(f"{row['delivery_id']} · {row['table']}").classes("text-sm font-medium break-all")
+        if fields := row.get("null_test_only"):
+            ui.label("The SQL only checks whether a value is present. "
+                     "It treats any two non-null values alike.")
+            ui.label(", ".join(fields)).classes("text-sm break-all")
+        if fields := row.get("not_referenced"):
+            ui.label("The SQL does not read these fields. Differences in them alone "
+                     "cannot change this result.")
+            ui.label(", ".join(fields)).classes("text-sm break-all")
+
+
+def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     """Keep study questions separate from gaps in the analyst's evidence."""
     if not isinstance(report, dict) or report.get("schema") != "case360_condition_contrasts/1":
         return
@@ -341,7 +382,8 @@ def _render_contrasts(report: dict | None) -> None:
     }
     pending = [item for item in report.get("items", []) if item.get("status") != "PASS"]
     unbound = report.get("unbound_fields") or []
-    if not pending and not unbound:
+    usage = _field_usage(report, package)
+    if not pending and not unbound and not usage:
         return
     routes = report.get("source_routes") or {}
     original = routes.get("status") == "ORIGINAL_SNAPSHOT"
@@ -349,6 +391,11 @@ def _render_contrasts(report: dict | None) -> None:
     with ui.column().classes("w-full gap-1"):
         ui.label("Filters to check before using this draft").classes("font-semibold")
         ui.label("Check who qualifies separately from what counts for each participant.")
+        if usage:
+            with ui.expansion("How the SQL uses the proposed fields").classes("w-full"):
+                _render_field_usage(usage)
+        if not pending and not unbound:
+            return
         with ui.expansion("See the evidence for each filter").classes("w-full"):
             for rows, title in [(pending, "Study rules"), (unbound, "Possible fields to verify")]:
                 if not rows:
@@ -389,10 +436,11 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("Experimental draft for human review. Compilation is not approval.")
     if result.get("stop_reason") and not sources:
         ui.label("Stopped: " + str(result["stop_reason"]))
-    _render_contrasts(_latest_contrasts(result))
     if (run_id and reference and result.get("packages")
             and result["execution_status"] in {"FAILED", "INTERRUPTED"}):
         render_saved_sql_review(result, run_id, reference)
+    elif result.get("packages"):
+        _render_contrasts(_latest_contrasts(result), result["packages"][-1])
     if result.get("mode", "synthetic").startswith("synthetic"):
         ui.label("Synthetic evidence and responses.")
     if not sources:
