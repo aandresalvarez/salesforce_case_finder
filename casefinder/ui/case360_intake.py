@@ -25,7 +25,12 @@ from .case360_conversation import (
     render_sources,
 )
 from .case360_details import render_json, review_receipt_message
-from .case360_result import partial_requirements, pending_filter_sources, render_result
+from .case360_result import (
+    partial_requirements,
+    pending_filter_sources,
+    render_result,
+    saved_stop_reason,
+)
 from .case360_sql_revisions import matching_validation, verified_revisions
 
 ERROR_TEXT = {
@@ -64,6 +69,8 @@ ERROR_TEXT = {
 
 def intake_failure_message(error: Exception) -> str:
     code = getattr(error, "code", "")
+    if code == "CREDENTIAL_WINDOW_TOO_SHORT":
+        return saved_stop_reason(code)
     if code == "SCOPE_INCOMPLETE":
         # Map known scope diagnostics only. An arbitrary runtime message may
         # contain sensitive source text or internal details.
@@ -1036,6 +1043,9 @@ def render(*, run_id: str | None = None) -> None:
             with ui.column().classes("c360-card"):
                 ui.label("Original SQL draft (V1)" if revision_notice else
                          "Your SQL and completed checks are saved").classes("c360-card-title")
+                reason = str(result.get("stop_reason") or "")
+                if saved_stop_reason(reason) != reason:
+                    ui.label(saved_stop_reason(reason)).props("role=status")
                 ui.label(
                     "Continue from verified saved progress within the remaining request budget. "
                     "Completed work will be reused; SQL will not be executed."

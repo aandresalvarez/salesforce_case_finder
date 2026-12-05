@@ -11,6 +11,22 @@ from casefinder.case360.intake import SCOPE_LABELS, researcher_export
 from casefinder.ui import case360_intake as flow
 
 
+def test_short_google_session_gives_the_same_safe_instruction_after_reopening(render):
+    from casefinder.ui.case360_result import _render_original_result
+
+    code = "CREDENTIAL_WINDOW_TOO_SHORT"
+    message = flow.intake_failure_message(BridgeError(code, "sensitive server details"))
+    assert "gcloud auth login --update-adc" in message
+    assert "sensitive" not in message
+    tree = render(_render_original_result, {
+        "execution_status": "FAILED", "quality_status": "HOLD", "stop_reason": code,
+        "archived_read_only": True,
+        "packages": [{"package": {"cohort": {"sql": "SELECT 1"}}, "deliveries": []}],
+    }, "run-local", {"sha256": "a" * 64})
+    assert message in tree.text and code not in tree.text
+    assert any(node.content == "SELECT 1" for node in tree.of_type("Code"))
+
+
 def test_scope_failure_identifies_the_field_without_surfacing_private_content():
     def diagnostic(text):
         return flow.intake_failure_message(BridgeError("SCOPE_INCOMPLETE", text))

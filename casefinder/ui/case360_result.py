@@ -14,6 +14,18 @@ from ..case360 import preferences, session
 from .case360_details import render_json
 
 
+def saved_stop_reason(reason: str) -> str:
+    if reason in {
+        "CREDENTIAL_WINDOW_TOO_SHORT", "GOOGLE_CLI_SIGN_IN_REQUIRED", "GOOGLE_ADC_SIGN_IN_REQUIRED",
+    }:
+        return (
+            "Renew your Google session with gcloud auth login --update-adc in Terminal "
+            "or PowerShell. Then return to this saved request and continue. "
+            "Your completed work is saved."
+        )
+    return reason
+
+
 def partial_requirements(result: dict) -> list[str]:
     """Use the engine's persistent gaps, even if a model declares all items covered."""
     if not result.get("packages"):
@@ -631,7 +643,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
     ):
-        ui.label("Stopped: " + str(result["stop_reason"]))
+        ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
     if result.get("archived_read_only"):
         ui.label("Archived SQL · Review paused").classes("cf-h2")
         ui.label("A saved decision stays with this request. The draft is unchanged. "
@@ -733,7 +745,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
                     ui.label(f"Execution {result['execution_status']} · "
                              f"Quality {result['quality_status']}")
                     if result.get("stop_reason"):
-                        ui.label(str(result["stop_reason"]))
+                        ui.label(saved_stop_reason(str(result["stop_reason"])))
                     _json(result["unresolved_obligations"])
             else:
                 _json(result.get("pending_decisions", []))
