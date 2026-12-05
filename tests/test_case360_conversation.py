@@ -179,7 +179,7 @@ def test_internal_failure_keeps_request_without_connection_retry(render, monkeyp
 
 
 @pytest.mark.parametrize("code", ["PREFLIGHT_TIMEOUT", "GOOGLE_CLI_SIGN_IN_REQUIRED",
-                                  "GOOGLE_ADC_SIGN_IN_REQUIRED"])
+                                  "GOOGLE_ADC_SIGN_IN_REQUIRED", "CREDENTIAL_WINDOW_TOO_SHORT"])
 def test_connection_retry_reuses_saved_request_and_explains_continuation(render, monkeypatch, code):
     from casefinder.case360.client import BridgeError
 

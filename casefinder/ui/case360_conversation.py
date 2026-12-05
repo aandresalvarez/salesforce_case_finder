@@ -19,7 +19,7 @@ CONNECTION_ERRORS = {
     "PREFLIGHT_FAILED", "PREFLIGHT_TIMEOUT", "BIGQUERY_PREFLIGHT_FAILED",
     "CREDENTIAL_UNVERIFIED", "PREFLIGHT_EXPIRED",
     "GOOGLE_CLI_SIGN_IN_REQUIRED", "GOOGLE_ADC_SIGN_IN_REQUIRED",
-    "CREDENTIAL_PROBE_TIMEOUT", "CREDENTIAL_PROBE_FAILED",
+    "CREDENTIAL_PROBE_TIMEOUT", "CREDENTIAL_PROBE_FAILED", "CREDENTIAL_WINDOW_TOO_SHORT",
 }
 PHASES = {
     "INTAKE": "Interpreting your request",
@@ -62,6 +62,19 @@ def active_request(value: str | None = None, *, save: bool = False) -> str | Non
         if record.get("installation") == key:
             return record.get("run_id")
     return None
+
+
+def open_saved_request(run_id: str) -> None:
+    """Choose the request the analyst is viewing before leaving the history page."""
+    try:
+        active_request(run_id, save=True)
+    except ERRORS:
+        ui.notify(
+            "Could not open this saved request. Your saved work is unchanged. Try again.",
+            type="negative",
+        )
+        return
+    ui.navigate.to("/case360")
 
 
 def progress_text(item: dict) -> str:
@@ -419,7 +432,9 @@ def render(*, run_id: str | None = None) -> None:
                 if view.get("sql_revisions_artifact"):
                     status.text = "Review the checks for your selected SQL version below."
                 elif partial_requirements(result):
-                    status.text = "Partial SQL draft saved. Check the unresolved criteria before use."
+                    status.text = (
+                        "Partial SQL draft saved. Check the unresolved criteria before use."
+                    )
                 elif result["execution_status"] != "COMPLETED":
                     status.text = "Analysis stopped. Your request and saved work are preserved."
                 elif result.get("packages") and compiled:

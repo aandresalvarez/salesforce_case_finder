@@ -6,6 +6,9 @@ import asyncio
 import base64
 import hashlib
 import re
+from collections.abc import Callable
+
+from .client import BridgeError
 
 SCOPE_LABELS = {
     "cohort": "Cohort",
@@ -86,9 +89,25 @@ class IntakeSession:
             result = await self.client.request("intake_create", {"text": text})
             await self.load(result["run_id"])
 
-    async def update(self, action: str, value: dict, text: str = "") -> None:
+    def answerable(self) -> dict[str, dict]:
+        return {
+            q["id"]: q
+            for key in ("membership_answer_history", "questions")
+            for q in self.state.get(key, [])
+        }
+
+    async def update(
+        self, action: str, value: dict | Callable[[dict], dict | None], text: str = ""
+    ) -> None:
         async with self.lock:
             await self.ensure(text)
+            # A preceding answer can change the form while another edit is queued.
+            if callable(value):
+                value = value(self.state)
+                if value is None:
+                    return
+            if action == "answer" and value["question_id"] not in self.answerable():
+                raise BridgeError("QUESTION_NOT_FOUND", "Question retired during editing.")
             result = await self.client.request(
                 "intake_update",
                 {

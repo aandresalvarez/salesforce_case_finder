@@ -85,7 +85,10 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                 message.text = "These references are for comparison. The saved review is unchanged."
             from .case360_conversation import render_code_leads
             from .case360_result import (
-                _dictionary_pairs, _event_dates, render_dictionary_pairs, render_event_dates,
+                _dictionary_pairs,
+                _event_dates,
+                render_dictionary_pairs,
+                render_event_dates,
             )
 
             with references:
@@ -187,13 +190,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
                 if result and view.get("conversation"):
-                    from .case360_conversation import active_request
+                    from .case360_conversation import open_saved_request
 
-                    def open_conversation() -> None:
-                        active_request(run_id, save=True)
-                        ui.navigate.to("/case360")
-
-                    ui.button("Open conversation", on_click=open_conversation)
+                    ui.button("Open conversation", on_click=lambda: open_saved_request(run_id))
                 if result:
                     from .case360_conversation import render_saved_code_leads
                     from .case360_page import render_preparation, render_result

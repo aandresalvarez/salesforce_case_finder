@@ -11,12 +11,30 @@ from casefinder.case360.intake import SCOPE_LABELS, researcher_export
 from casefinder.ui import case360_intake as flow
 
 
+def test_short_google_session_gives_the_same_safe_instruction_after_reopening(render):
+    from casefinder.ui.case360_result import _render_original_result
+
+    code = "CREDENTIAL_WINDOW_TOO_SHORT"
+    message = flow.intake_failure_message(BridgeError(code, "sensitive server details"))
+    assert "gcloud auth login --update-adc" in message
+    assert "sensitive" not in message
+    tree = render(_render_original_result, {
+        "execution_status": "FAILED", "quality_status": "HOLD", "stop_reason": code,
+        "archived_read_only": True,
+        "packages": [{"package": {"cohort": {"sql": "SELECT 1"}}, "deliveries": []}],
+    }, "run-local", {"sha256": "a" * 64})
+    assert message in tree.text and code not in tree.text
+    assert any(node.content == "SELECT 1" for node in tree.of_type("Code"))
+
+
 def test_scope_failure_identifies_the_field_without_surfacing_private_content():
     def diagnostic(text):
         return flow.intake_failure_message(BridgeError("SCOPE_INCOMPLETE", text))
 
     for key, label in SCOPE_LABELS.items():
-        assert label in diagnostic(f"Review the {key.replace('_', ' ')} field before confirming the study scope.")
+        assert label in diagnostic(
+            f"Review the {key.replace('_', ' ')} field before confirming the study scope."
+        )
     assert "when to measure age" in diagnostic(
         "Review the age reference against the study eligibility and requested output."
     )
@@ -417,7 +435,11 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
 @pytest.mark.parametrize("repaired", [False, True])
 def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch, repaired):
     class OriginalClient(IntakeClient):
-        capabilities = ("rebuild_original_sql", "rebuild_current_package", "local_scope_confirmation")
+        capabilities = (
+            "rebuild_original_sql",
+            "rebuild_current_package",
+            "local_scope_confirmation",
+        )
 
         def view(self):
             return {**super().view(), "confirmed": True,
@@ -443,7 +465,12 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
         with tree.client:
             await restore()
             assert "Continue saved review" in tree.button_labels()
-            press(tree, "Prepare a new draft from the current SQL" if repaired else "Prepare a new draft from V1")
+            press(
+                tree,
+                "Prepare a new draft from the current SQL"
+                if repaired
+                else "Prepare a new draft from V1",
+            )
             await asyncio.sleep(0)
             await restore()
             assert "Start SQL author" in tree.button_labels()
@@ -781,6 +808,118 @@ def test_suggestion_is_optional_editable_shared_and_never_applied_on_render(rend
         assert not any(
             m in {"prepare_intake", "authorize_run", "start_run"} for m, _ in client.calls
         )
+
+    asyncio.run(check())
+
+
+def test_answer_refreshes_decisions_and_preserves_an_edit_queued_during_save(render, monkeypatch):
+    class Survey(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "intake_update" and params["action"] == "answer":
+                await self.release.wait()
+                result = await super().request(method, params, **kwargs)
+                self.state["summary"]["fields"]["age_reference"] = "On enrollment"
+                self.state["membership_answer_history"] = [self.state["questions"].pop(0)]
+                self.state["questions"].pop(0)  # A redundant paraphrase was retired.
+                return result
+            return await super().request(method, params, **kwargs)
+
+    client = Survey(analyzed=True)
+    client.release = asyncio.Event()
+    client.state["questions"].append(dict(
+        client.state["questions"][0], id="age-again", researcher_text="Age on which date?"
+    ))
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            current, duplicate = [
+                f for f in tree.of_type("Textarea") if f._props.get("label") == "Your answer"
+            ]
+            fields = {f._props.get("label"): f for f in tree.of_type("Textarea")}
+            current.value = "On enrollment"
+            await asyncio.sleep(0)
+            fields["Data variables"].value = "Total score"
+            await asyncio.sleep(0)
+            client.release.set()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert fields["Age reference"].value == "On enrollment"
+            assert current.enabled and not duplicate.enabled
+            assert "No longer requested" in tree.text
+            assert "Required questions still open" not in tree.text
+            assert client.state["summary"]["fields"]["age_reference"] == "On enrollment"
+            assert client.state["summary"]["fields"]["variables"] == "Total score"
+            press(tree, "Save scope edits")
+            await asyncio.sleep(0)
+            assert [p["action"] for m, p in client.calls if m == "intake_update"] == [
+                "answer", "scope"
+            ]
+            await restore()
+            assert "Previously answered" in tree.text
+            assert "Age on which date?" not in tree.text
+            assert "On enrollment" in tree.text
+
+    asyncio.run(check())
+
+
+def test_follow_up_from_an_answer_is_reachable_and_old_notes_are_not_restored(
+    render, monkeypatch
+):
+    class FollowUp(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            result = await super().request(method, params, **kwargs)
+            if method == "intake_update" and params["action"] == "answer":
+                self.state["summary"]["assumptions"] = ["Confirm which programs to include."]
+                self.state["questions"].append(dict(
+                    self.state["questions"][0], id="program", answer="", status="pending",
+                    researcher_text="Should weekend programs count?",
+                ))
+            return result
+
+    client = FollowUp(analyzed=True)
+    client.state["summary"]["assumptions"] = ["Age at which event?"]
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            fields = {f._props.get("label"): f for f in tree.of_type("Textarea")}
+            fields["Your answer"].value = "First day of the program."
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert next(f.value for k, f in fields.items() if k.startswith("Open decisions")) == (
+                "Confirm which programs to include."
+            )
+            assert next(b for b in tree.buttons() if b.text == "Review new questions").visible
+            press(tree, "Review new questions")
+            await asyncio.sleep(0)
+            assert "Should weekend programs count?" in tree.text
+            assert "Required questions still open · 1" in tree.text
+            assert [p["action"] for m, p in client.calls if m == "intake_update"] == ["answer"]
+
+    asyncio.run(check())
+
+
+def test_late_answer_to_a_retired_question_never_reaches_the_engine():
+    client = IntakeClient(analyzed=True)
+    session = flow.IntakeSession(client)
+
+    async def check():
+        await session.load("synthetic")
+        async with session.lock:
+            queued = asyncio.create_task(session.update("answer", {
+                "question_id": "age", "text": "Tomorrow", "status": "answered",
+            }))
+            await asyncio.sleep(0)
+            session.state["questions"].clear()
+        with pytest.raises(BridgeError) as error:
+            await queued
+        assert "no longer" in flow.intake_failure_message(error.value)
+        assert all(method != "intake_update" for method, _ in client.calls)
 
     asyncio.run(check())
 

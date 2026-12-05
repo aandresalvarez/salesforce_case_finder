@@ -339,7 +339,11 @@ def render_versions(
                 if not records and last_package:
                     render_count_preview(check, last_package, reference)
                 if check["status"] == "author_ready":
-                    ui.link("Continue with the SQL author", "/case360")
+                    from .case360_conversation import open_saved_request
+
+                    ui.button(
+                        "Continue with the SQL author", on_click=lambda: open_saved_request(run_id)
+                    ).props("unelevated no-caps")
 
         with host:
             last_package = next(reversed(result.get("packages", [])), None)
@@ -349,6 +353,19 @@ def render_versions(
                     render_study_list(client, run_id, reference, last_package, None, 0, load)
                 original()
                 return
+            # Keep the active study decision outside the version preview. Switching
+            # between historical SQL blocks must not discard an unsubmitted choice.
+            list_decision = (
+                records[-1].get("study_input")
+                and check["status"] in {"pending", "author_ready"}
+                and check.get("kind") != "output"
+            )
+            if list_decision:
+                ui.label(
+                    f"This decision applies to V{version + 1} and the current study list. "
+                    "You can compare earlier drafts below."
+                ).classes("c360-detail-note")
+                show_decision()
             options = {0: "V1 · Original analysis and answers"}
             options.update({r["revision"]: r["label"] for r in records})
             selected = ui.select(options, value=records[-1]["revision"],
@@ -358,7 +375,7 @@ def render_versions(
             def show() -> None:
                 body.clear()
                 with body:
-                    if selected.value == version:
+                    if selected.value == version and not list_decision:
                         show_decision()
                     if selected.value == 0:
                         render_study_list(client, run_id, reference, last_package,

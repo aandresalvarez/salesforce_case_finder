@@ -113,19 +113,27 @@ def _carry_sources(old: dict, old_location: Path, target: Path) -> dict:
 
 def _resume_legacy_install(location: Path, current: dict) -> dict:
     """Case Finder 2.2.2 created an empty per-release context before opening the ZIP."""
-    if (current.get("source_profile") or not current.get("authorization_policy", {}).get("live_enabled")
-            or current.get("runs_root") != str(location / "runs")
-            or location / "runs" != (location / "runs").resolve()
-            or ((location / "runs").exists() and any((location / "runs").iterdir()))):
+    if (
+        current.get("source_profile")
+        or not current.get("authorization_policy", {}).get("live_enabled")
+        or current.get("runs_root") != str(location / "runs")
+        or location / "runs" != (location / "runs").resolve()
+        or ((location / "runs").exists() and any((location / "runs").iterdir()))
+    ):
         return current
     compatible = {}
     for file in location.parent.glob("*/context.json"):
         if file.parent == location or file != file.resolve():
             continue
         old = json.loads(file.read_bytes())
-        if (not old.get("source_profile") or old.get("authorization_policy") != current["authorization_policy"]
-                or any(old.get(k) != current.get(k) for k in
-                       ("google_account", "google_credentials", "tester_budget_file"))):
+        if (
+            not old.get("source_profile")
+            or old.get("authorization_policy") != current["authorization_policy"]
+            or any(
+                old.get(k) != current.get(k)
+                for k in ("google_account", "google_credentials", "tester_budget_file")
+            )
+        ):
             continue
         runs = _retained_history(old)
         if not runs.is_dir() or not any(runs.glob("run-*/preparation.json")):
@@ -135,7 +143,9 @@ def _resume_legacy_install(location: Path, current: dict) -> dict:
                     old.get("google_login_source"))
         compatible[identity] = (old, file.parent, runs)
     if len(compatible) > 1:
-        raise ValueError("Multiple previous histories match this account. Select the previous beta in Settings.")
+        raise ValueError(
+            "Multiple previous histories match this account. Select the previous beta in Settings."
+        )
     if not compatible:
         return current
     old, old_location, runs = next(iter(compatible.values()))
