@@ -55,11 +55,28 @@ ERROR_TEXT = {
     "DECISION_REVIEW_REQUIRED": "Accept or reject each proposed meeting decision first.",
     "SCOPE_UNAVAILABLE": "Analyze the updated sources before confirming the scope.",
     "SCOPE_ASSUMPTIONS_REQUIRE_EDIT": "Resolve the remaining assumptions in the scope summary.",
-    "SCOPE_INCOMPLETE": "Complete each scope field; use Not applicable where appropriate.",
+    "SCOPE_INCOMPLETE": "Review the missing study details in Confirm scope. Your answers are saved.",
     "CONVERSATION_ALREADY_CONTINUED": (
         "A newer revision already continues this request. Open it from history."
     ),
 }
+
+
+def intake_failure_message(error: Exception) -> str:
+    code = getattr(error, "code", "")
+    if code == "SCOPE_INCOMPLETE":
+        # Map known scope diagnostics only. An arbitrary runtime message may
+        # contain sensitive source text or internal details.
+        message = str(error)
+        if message == "Review the age reference against the study eligibility and requested output.":
+            return (
+                "Check Age reference. The study uses age for eligibility or reporting. "
+                "Specify when to measure age, or resolve the conflicting study instructions."
+            )
+        for key, label in SCOPE_LABELS.items():
+            if message == f"Review the {key.replace('_', ' ')} field before confirming the study scope.":
+                return f"Check {label} in Confirm scope. Describe the study rule for this field."
+    return ERROR_TEXT.get(code, str(error))
 
 
 def pending_review_receipt(result: dict) -> bool:
@@ -206,7 +223,7 @@ def render(*, run_id: str | None = None) -> None:
         return model["intake"]
 
     def failure(error: Exception) -> None:
-        status.text = ERROR_TEXT.get(getattr(error, "code", ""), str(error))
+        status.text = intake_failure_message(error)
         save_status.text = "Check the message above. Your previously saved work is preserved."
 
     def saved_review_only() -> bool:

@@ -11,6 +11,18 @@ from casefinder.case360.intake import SCOPE_LABELS, researcher_export
 from casefinder.ui import case360_intake as flow
 
 
+def test_scope_failure_identifies_the_field_without_surfacing_private_content():
+    def diagnostic(text):
+        return flow.intake_failure_message(BridgeError("SCOPE_INCOMPLETE", text))
+
+    for key, label in SCOPE_LABELS.items():
+        assert label in diagnostic(f"Review the {key.replace('_', ' ')} field before confirming the study scope.")
+    assert "when to measure age" in diagnostic(
+        "Review the age reference against the study eligibility and requested output."
+    )
+    assert "sensitive" not in diagnostic("sensitive source text")
+
+
 class IntakeClient:
     def __init__(self, *, analyzed=False, prepared=False, fail_save=False):
         self.calls = []
