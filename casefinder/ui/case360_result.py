@@ -593,10 +593,50 @@ def _render_field_usage(rows: list[dict]) -> None:
             ui.label(", ".join(fields)).classes("text-sm break-all")
 
 
+def render_study_list_check(check: dict | None, package: dict | None) -> None:
+    """Show local observations only for the exact source file and cohort SQL."""
+    if check is None:
+        return
+    cohort = ((package or {}).get("package") or {}).get("cohort") or {}
+    sql = cohort.get("sql")
+    bound = [x["local_study_list"].get("sha256") for x in cohort.get("external_inputs") or []
+             if isinstance(x, dict) and x.get("name") == "case360_study_rows"
+             and isinstance(x.get("local_study_list"), dict)]
+    vocabulary = {"ZERO_ONE": "0 / 1", "TRUE_FALSE": "true / false",
+                  "YES_NO": "yes / no", "Y_N": "Y / N"}
+    fields = check.get("fields") if isinstance(check, dict) else None
+    if (not isinstance(fields, list) or not 1 <= len(fields) <= 64 or not isinstance(sql, str)
+            or not sql or hashlib.sha256(sql.encode()).hexdigest() != check.get("cohort_sha256")
+            or not re.fullmatch(r"[0-9a-f]{64}", str(check.get("source_sha256")))
+            or bound != [check["source_sha256"]]
+            or not all(isinstance(row, dict) and isinstance(row.get("name"), str)
+                       and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]{0,127}", row["name"])
+                       and isinstance(row.get("encoding"), str) and row["encoding"] in vocabulary
+                       and row.get("tests") in ([], ["PRESENCE"], ["VALUE_TEST"],
+                                                ["PRESENCE", "VALUE_TEST"])
+                       for row in fields)):
+        ui.label("The study list check could not be verified for this SQL draft.")
+        return
+    ui.label("Study list filters").classes("font-semibold")
+    ui.label("Check each field against the study rules. Some fields may be for reporting only.")
+    for row in fields:
+        detail = (
+            "The presence check accepts either value. Verify which one qualifies."
+            if row["tests"] == ["PRESENCE"] else
+            "The SQL compares a value. Verify that the correct side qualifies."
+            if "VALUE_TEST" in row["tests"] else
+            "No simple filter could be verified. Inspect the SQL if this field affects eligibility."
+        )
+        ui.label(f'{row["name"]} ({vocabulary[row["encoding"]]}) · {detail}')
+    if check.get("more_fields"):
+        ui.label("Additional two-value fields were outside this check.")
+
+
 def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     """Keep study questions separate from gaps in the analyst's evidence."""
     if not isinstance(report, dict) or report.get("schema") != "case360_condition_contrasts/1":
         return
+    render_study_list_check(report.get("study_list"), package)
     reasons = {
         "NO_EXAMPLES": "No passing example covers the related requirements yet.",
         "NO_INPUT": "The passing examples contain no recorded value for this field.",

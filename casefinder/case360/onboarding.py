@@ -54,6 +54,11 @@ def pilot(root: Path | None = None) -> dict | None:
         or not re.fullmatch(r"[a-f0-9]{64}", value.get("route_sha256", ""))
     ):
         raise SetupError("The private pilot resources are incompatible. Reinstall this beta.")
+    if "extends_catalog_snapshot" in value:
+        parent = value["extends_catalog_snapshot"]
+        if (not isinstance(parent, str) or not re.fullmatch(r"[a-f0-9]{64}", parent)
+                or parent == value["snapshot"]):
+            raise SetupError("Invalid catalog update. Check the private package.")
     if "development_history" in value:
         history = value["development_history"]
         if (
@@ -69,8 +74,38 @@ def pilot(root: Path | None = None) -> dict | None:
     return value
 
 
+def _catalog_scope(resources: Path, version: str) -> dict:
+    """Check local bytes against the two digests pinned by the verified release."""
+    folder = resources / version
+    manifest = folder / "manifest.json"
+    if manifest.resolve() != manifest or not manifest.is_file():
+        raise SetupError("The installed catalog manifest cannot be verified.")
+    raw = manifest.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != version:
+        raise SetupError("The installed catalog manifest changed.")
+    data = json.loads(raw)
+    files = data["files"]
+    required = {"profile.json", "source_map.json", "metadata.json", "catalog.json",
+                "prior.json", "lineage.json"}
+    if (data.get("schema") != "case360_resource_snapshot/1"
+            or not required <= files.keys() <= required | {"epic.json", "starr.json"}
+            or files["profile.json"] != data.get("profile_sha256")):
+        raise SetupError("Invalid catalog inventory.")
+    for name, expected in files.items():
+        item = folder / name
+        if item.resolve() != item or not item.is_file():
+            raise SetupError("A catalog resource is missing or linked.")
+        digest = hashlib.sha256()
+        with item.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != expected:
+            raise SetupError("A catalog resource changed. Check the private update.")
+    return {k: v for k, v in files.items() if k != "source_map.json"}
+
+
 def provision(root: Path, context_file: Path) -> None:
-    """Called only after release inventory verification; never replaces a selection."""
+    """Use only a release-verified extension of the exact active source inventory."""
     settings = pilot(root)
     if not settings:
         return
@@ -82,6 +117,8 @@ def provision(root: Path, context_file: Path) -> None:
         raise SetupError("Resource storage must not contain links.")
     snapshot = settings["snapshot"]
     target = resources / snapshot
+    if target.resolve() != target:
+        raise SetupError("Resource storage must not contain links.")
     if not target.exists():
         temporary = resources / (".setup-" + uuid.uuid4().hex)
         shutil.copytree(source / snapshot, temporary)
@@ -91,8 +128,15 @@ def provision(root: Path, context_file: Path) -> None:
     if not route.exists():
         route.write_bytes((source / route_name).read_bytes())
         route.chmod(0o600)
-    if not context.get("source_profile"):
+    chain = package.catalog_chain(context)
+    if not chain:
         context["source_profile"] = snapshot
+    elif chain[-1] == settings.get("extends_catalog_snapshot") and snapshot not in chain:
+        # Keep the original access binding and every saved authorization. New
+        # preparations use the extension, resumed ones select their pinned digest.
+        if _catalog_scope(resources, chain[-1]) != _catalog_scope(resources, snapshot):
+            raise SetupError("A catalog update cannot change the source profile or datasets.")
+        context["catalog_updates"] = [*chain[1:], snapshot]
     # Missing explicit ADC must fail closed instead of falling back to a host account.
     if "google_credentials" not in context:
         context["google_credentials"] = str(preferences.data_root() / "google/pending")

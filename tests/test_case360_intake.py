@@ -482,11 +482,12 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("verified", [True, False])
-@pytest.mark.parametrize("draft_interrupted", [True, False])
+@pytest.mark.parametrize("verified", [True, False, None])
+@pytest.mark.parametrize("interruption", ["planning", "draft", "review"])
 def test_saved_sql_continues_only_from_verified_checkpoint(
-        render, monkeypatch, verified, draft_interrupted):
-    action = "Continue drafting SQL" if draft_interrupted else "Continue saved review"
+        render, monkeypatch, verified, interruption):
+    action = {"planning": "Continue SQL preparation", "draft": "Continue drafting SQL",
+              "review": "Continue saved review"}[interruption]
 
     class SavedReviewClient(IntakeClient):
         resumed = False
@@ -499,6 +500,12 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
         async def request(self, method, params=None, **kwargs):
             if method == "prepare_resume":
                 self.calls.append((method, copy.deepcopy(params)))
+                if verified is None:
+                    mode = "resume_confirmed_planning" if interruption == "planning" else ""
+                    return {"can_resume": False, "verified_checkpoint": True,
+                            "code": "CHECKPOINT_READ_ONLY", "mode": mode,
+                            "reused_generation": interruption == "review",
+                            "reuses_confirmed_plan": interruption == "planning"}
                 return {"can_resume": verified, "checkpoint_sha256": "c" * 64}
             if method == "resume_run":
                 self.calls.append((method, copy.deepcopy(params)))
@@ -515,12 +522,15 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
-                cut = draft_interrupted and not self.resumed
+                cut = interruption != "review" and not self.resumed
                 result.update(execution_status=self.view()["execution_status"],
                               packages=[] if cut else [{"sql": "saved synthetic SQL"}],
                               ledger=[{"phase": "generate", "billing_model": "gemini-4-neon",
                                        "finish": "MAX_TOKENS"}] if cut else [],
                               scope_confirmation_required=False)
+                if cut and interruption == "planning":
+                    result.update(conversation={"intake_review_required": False},
+                                  ledger=[{"phase": "intake"}, {"phase": "intake-compact"}])
             return result
 
     client = SavedReviewClient(analyzed=True)
@@ -538,7 +548,7 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
             press(tree, action)
             for _ in range(5):
                 await real_sleep(0)
-            assert client.resumed is verified
+            assert client.resumed is bool(verified)
             assert client.state["questions"][0]["answer"] == "At index date"
             assert not any(m in {"prepare_intake", "authorize_run", "start_run"}
                            for m, _ in client.calls)
@@ -547,9 +557,13 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                 assert [p for m, p in client.calls if m == "resume_run"] == [
                     {"checkpoint_sha256": "c" * 64}
                 ]
+            elif verified is None:
+                assert "Model access is off" in tree.text
+                assert "No model request was sent" in tree.text
+                assert not any(m == "resume_run" for m, _ in client.calls)
             else:
                 assert "could not be verified" in tree.text
-                if draft_interrupted:
+                if interruption != "review":
                     assert "saved work and recorded charges are available in history" in tree.text
                 else:
                     assert "Open saved SQL and study decisions to review the draft" in tree.text
@@ -777,6 +791,86 @@ def suggested_client():
                          "quote": "Synthetic study request."}],
     }]
     return client
+
+
+def test_analyst_coverage_follows_the_displayed_notes_without_answering(render, monkeypatch):
+    from casefinder.case360.intake import researcher_export
+
+    class Survey(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "intake_update" and params["action"] == "scope":
+                value = params["value"]
+                assert set(value) == {"reader_coverage", "covered"}
+                assert value["reader_coverage"] == "d" * 64
+                self.state["reader_coverage"]["pending"] = not value["covered"]
+                self.calls.append((method, copy.deepcopy(params)))
+                self.state["revision"] += 1
+                return {"artifact": {"artifact_id": "intake"}}
+            return await super().request(method, params, **kwargs)
+
+    client = Survey(analyzed=True)
+    original = copy.deepcopy(client.state["questions"])
+    note = "Early wording about the format of the export."
+    client.state.update(
+        reader_review={"notes": [{"kind": "draft", "text": note}]},
+        reader_coverage={"sha256": "d" * 64, "pending": True},
+    )
+    checks = [
+        {"text": "Check export permission.", "kind": "access"},
+        {"text": "Check time stamp availability.", "kind": "source"},
+    ]
+    client.state["summary"].update(
+        implementation_notes=[c["text"] for c in checks], reader_checks=checks
+    )
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "Analyst check needed" in tree.text and note in tree.text
+            assert "Release permission" in tree.text and "Source check" in tree.text
+            exported = researcher_export(client.state)
+            assert "When should age be measured?" in exported
+            assert note not in exported and all(c["text"] not in exported for c in checks)
+            press(tree, "All topics are covered")
+            await asyncio.sleep(0)
+            assert "Analyst check saved" in tree.text
+            assert client.state["reader_coverage"]["pending"] is False
+            press(tree, "Reopen analyst check")
+            await asyncio.sleep(0)
+            assert client.state["reader_coverage"]["pending"] is True
+            assert client.state["questions"] == original
+            assert not any(m in {"prepare_intake", "start_run"} for m, _ in client.calls)
+
+    asyncio.run(check())
+    error = BridgeError("READER_COVERAGE_REQUIRED", "Sensitive details")
+    assert "Source notes for the analyst" in flow.intake_failure_message(error)
+
+
+def test_changed_topics_require_a_new_review_even_with_no_investigator_questions(
+    render, monkeypatch
+):
+    client = IntakeClient(analyzed=True)
+    client.state.update(
+        reader_review={"notes": [{"kind": "draft", "text": "Early notes"}]},
+        reader_coverage={"sha256": "c" * 64, "pending": True},
+        questions=[],
+    )
+    session = flow.IntakeSession(client)
+    monkeypatch.setattr(flow, "IntakeSession", lambda *args, **kwargs: session)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            session.state["reader_coverage"] = {"sha256": "e" * 64, "pending": True}
+            press(tree, "All topics are covered")
+            await asyncio.sleep(0)
+            assert not any(m == "intake_update" for m, _ in client.calls)
+
+    asyncio.run(check())
 
 
 def test_suggestion_is_optional_editable_shared_and_never_applied_on_render(render, monkeypatch):

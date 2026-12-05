@@ -1,10 +1,107 @@
 """User decisions through real NiceGUI callbacks; no private runtime or data."""
 import asyncio
+import hashlib
 import json
 from unittest.mock import AsyncMock
 
 from casefinder.case360 import session
 from casefinder.ui import case360_close, case360_history
+
+
+def test_checkpoint_explains_what_exists_before_first_sql():
+    proof = {"mode": "resume_confirmed_planning", "reused_generation": False}
+    assert "no SQL draft yet" in case360_history.checkpoint_message(proof)
+    replay = case360_history.checkpoint_message({**proof, "reuses_confirmed_plan": True})
+    assert "reuse the saved plan" in replay and "generated SQL" not in replay
+    assert "generated SQL" in case360_history.checkpoint_message({"reused_generation": True})
+
+
+def test_unfunded_findings_distinguish_a_refusal_from_an_unconfirmed_charge():
+    from casefinder.ui.case360_details import local_checkpoint_message
+
+    proof = {"can_resume": False, "code": "REVIEW_BUDGET_HOLD", "verified_checkpoint": True,
+             "completed_requirements": 8, "total_requirements": 11, "pending_requirements": 3,
+             "required_reservation_usd": 2.0,
+             "budget": {"remaining_usd": 1.15, "uncertain_reservation_usd": 0}}
+    message = local_checkpoint_message(proof)
+    assert "8 of 11 requirements reviewed. 3 pending" in message
+    assert "$2.00 reservation" in message and "$1.15 left" in message
+    assert "never sent or charged" in message
+    for invalid in ({"can_resume": True}, {"total_requirements": 10}, {"pending_requirements": 0},
+                    {"required_reservation_usd": float("nan")}, {"required_reservation_usd": 1.15},
+                    {"budget": {"remaining_usd": 0, "uncertain_reservation_usd": 1}}):
+        assert not local_checkpoint_message({**proof, **invalid})
+
+
+def test_offline_checkpoint_shows_exact_saved_boundary_without_resume(render, monkeypatch):
+    from nicegui import core
+
+    class ReadOnly(SyntheticClient):
+        def __init__(self):
+            super().__init__()
+            self.proof = {"can_resume": False, "code": "CHECKPOINT_READ_ONLY",
+                          "verified_checkpoint": True, "mode": "resume_confirmed_planning",
+                          "reuses_confirmed_plan": True}
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "get_run":
+                return {**self.rows[0], "execution_status": "INTERRUPTED"}
+            if method == "prepare_resume":
+                self.calls.append((method, params, kwargs))
+                await asyncio.sleep(0)
+                return self.proof
+            return await super().request(method, params, **kwargs)
+
+    client = ReadOnly()
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+            await asyncio.sleep(0)
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+            tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+            await asyncio.sleep(0)
+            button = next(b for b in tree.buttons() if b.text == "Check saved checkpoint")
+            for expected in ("Output plan verified", "Saved SQL verified", "could not be verified"):
+                tree.press(button)
+                tree.press(button)
+                for _ in range(3):
+                    await asyncio.sleep(0)
+                assert expected in tree.text and button.enabled
+                assert "Resume verified checkpoint" not in tree.button_labels()
+                if expected.startswith("Output"):
+                    assert "No SQL draft yet" in tree.text and "Model access is off" in tree.text
+                    client.proof.update(mode="resume_initial_review", reused_generation=True)
+                else:
+                    assert "Output plan verified" not in tree.text
+                    client.proof.update(can_resume=True, verified_checkpoint=False)
+        assert [m for m, _, _ in client.calls].count("prepare_resume") == 3
+        assert all(m != "resume_run" for m, _, _ in client.calls)
+
+    asyncio.run(check())
+
+
+def test_list_warning_requires_matching_sql_and_list_and_does_not_decide_eligibility(render):
+    from casefinder.ui.case360_result import render_study_list_check
+
+    sql = "SELECT 1 AS fixture"
+    cohort = {"sql": sql, "external_inputs": [
+        {"name": "case360_study_rows", "local_study_list": {"sha256": "c" * 64}}]}
+    package = {"package": {"cohort": cohort}}
+    check = {"cohort_sha256": hashlib.sha256(sql.encode()).hexdigest(), "source_sha256": "c" * 64,
+             "fields": [{"name": "accepted", "encoding": "YES_NO", "tests": ["PRESENCE"]},
+                        {"name": "active", "encoding": "ZERO_ONE", "tests": ["VALUE_TEST"]}]}
+    tree = render(lambda: render_study_list_check(check, package))
+    assert "accepted (yes / no)" in tree.text and "accepts either value" in tree.text
+    assert "active (0 / 1)" in tree.text and "Verify that the correct side qualifies" in tree.text
+    for altered in ({"source_sha256": "a" * 64}, {"cohort_sha256": "b" * 64},
+                    {"fields": [{"name": "private text", "encoding": "YES_NO", "tests": []}]}):
+        tree = render(lambda row=altered: render_study_list_check({**check, **row}, package))
+        assert "could not be verified" in tree.text
+        assert "private text" not in tree.text and "accepts either value" not in tree.text
 
 
 def test_installed_references_stay_separate_and_fail_closed_across_pages(render, monkeypatch):

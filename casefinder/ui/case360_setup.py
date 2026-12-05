@@ -138,7 +138,8 @@ def render_resources() -> None:
         location = discover().context_file
         if location:
             saved = json.loads(location.read_text())
-        version = saved.get("source_profile")
+        chain = package.catalog_chain(saved)
+        version = chain[-1] if chain else None
         if (isinstance(version, str) and len(version) == 64
                 and all(character in "0123456789abcdef" for character in version)):
             folder = Path(saved["resource_root"]) / version
@@ -150,6 +151,11 @@ def render_resources() -> None:
         saved = {}
     policy = saved.get("authorization_policy", {})
     with ui.expansion("Resources and connection policy").classes("w-full"):
+        if saved.get("catalog_updates"):
+            ui.label(
+                f"New requests use updated code references ({version[:12]}). "
+                "Saved requests keep their original sources when you continue."
+            )
         ui.label("Import prepared documentation and metadata files. This step is local. "
                  "A snapshot records evidence used; it does not certify freshness.")
         fields = {name: ui.input(label, value=origins.get(name, "")) for name, label in (

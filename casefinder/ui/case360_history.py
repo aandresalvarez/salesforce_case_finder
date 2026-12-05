@@ -9,9 +9,24 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
-from .case360_details import render_json, review_receipt_message
+from .case360_details import local_checkpoint_message, render_json, review_receipt_message
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
+
+
+def checkpoint_message(proof: dict) -> str:
+    """Only promise a draft when the verified checkpoint actually contains one."""
+    if proof.get("mode") == "resume_confirmed_planning":
+        if proof.get("reuses_confirmed_plan"):
+            return ("Output plan verified. The beta can continue with source checks and SQL "
+                    "drafting. It will reuse the saved plan and keep both recorded charges.")
+        return ("Scope verified. The beta can resume planning within the remaining budget. "
+                "There is no SQL draft yet.")
+    if proof.get("resumes_author_cursor"):
+        return "Verified checkpoint. Continue from the saved author response."
+    if proof.get("reused_generation") is False:
+        return "Saved progress verified. Continue drafting within the remaining budget."
+    return "Verified checkpoint. Previously generated SQL and recorded charges will be reused."
 
 
 async def _installed_references(client, run_id: str, pins: dict) -> dict:
@@ -19,6 +34,7 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
     sources: list[dict] = []
     header = None
     comparison = None
+    study_list = None
     while True:
         page = await client.request("check_saved_references", {**pins, "offset": len(sources)},
                                     run_id=run_id)
@@ -43,12 +59,17 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
             if header is not None or not isinstance(page["synthetic_comparison"], dict):
                 raise invalid
             comparison = page["synthetic_comparison"]
+        if "study_list_check" in page:
+            if header is not None or not isinstance(page["study_list_check"], dict):
+                raise invalid
+            study_list = page["study_list_check"]
         header = details
         if (not page["sources"] and page["total"]) or (page["total"] and not page["has_examples"]):
             raise invalid
         sources.extend(page["sources"])
         if len(sources) == page["total"] and page.get("next_offset") is None:
-            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison}
+            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison,
+                    "study_list_check": study_list}
         if len(sources) >= page["total"] or page.get("next_offset") != len(sources):
             raise invalid
 
@@ -89,6 +110,7 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                 _event_dates,
                 render_dictionary_pairs,
                 render_event_dates,
+                render_study_list_check,
             )
 
             with references:
@@ -102,6 +124,7 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                     ui.label("The saved request had no imported snapshot.")
                 if render_code_leads([result]) != result["total"]:
                     raise ValueError("Incomplete reference evidence.")
+                render_study_list_check(result.get("study_list_check"), package)
                 comparison = result["synthetic_comparison"]
                 if comparison is not None:
                     pairs = _dictionary_pairs(comparison, package)
@@ -129,7 +152,11 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
             if not button.is_deleted:
                 button.enable()
 
-    button = ui.button("Check installed code references", on_click=refresh_references)
+    cohort = ((package or {}).get("package") or {}).get("cohort") or {}
+    has_list = any(isinstance(row, dict) and row.get("local_study_list")
+                   for row in cohort.get("external_inputs") or [])
+    button = ui.button("Check study list and code references" if has_list else
+                       "Check installed code references", on_click=refresh_references)
     button.props("flat no-caps")
     message = ui.label("Compare local sources and test available synthetic examples. "
                        "This leaves the SQL unchanged and sends no model request.")
@@ -215,14 +242,28 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                                 render_preparation(previous_run=run_id, draft=result["contract"])
                 if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
-                    ui.button("Check saved checkpoint", on_click=lambda: inspect_checkpoint(run_id))
+                    feedback = ui.column().classes("w-full")
+                    button = ui.button(
+                        "Check saved checkpoint",
+                        on_click=lambda: inspect_checkpoint(run_id, feedback, button),
+                    )
         except ERRORS as error:
             status.text = str(error)
 
-    async def inspect_checkpoint(run_id: str) -> None:
+    async def inspect_checkpoint(run_id: str, feedback, button) -> None:
+        if not button.enabled:
+            return
+        button.disable()
+        feedback.clear()
         try:
             proof = await session.client().request("prepare_resume", run_id=run_id)
-            with panel:
+            if feedback.is_deleted:
+                return
+            with feedback:
+                if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
+                    message = local_checkpoint_message(proof)
+                    ui.label(message or "Saved progress could not be verified.")
+                    return
                 if not proof.get("can_resume"):
                     if proof.get("code") == "REVIEW_RECEIPT_PENDING":
                         ui.label("SQL review paused. The reservation is retained.")
@@ -231,15 +272,17 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return
-                ui.label("Verified checkpoint. Continue from the saved author response."
-                         if proof.get("resumes_author_cursor") else
-                         "Verified checkpoint. Previously generated SQL and recorded charges "
-                         "will be reused.")
+                ui.label(checkpoint_message(proof))
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))
         except ERRORS as error:
-            status.text = str(error)
+            if not feedback.is_deleted:
+                with feedback:
+                    ui.label(str(error))
+        finally:
+            if not button.is_deleted:
+                button.enable()
 
     async def resume(run_id: str, proof: dict) -> None:
         try:

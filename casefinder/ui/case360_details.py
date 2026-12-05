@@ -2,11 +2,47 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from nicegui import ui
 
 PAGE_CHARS = 12_000
+
+
+def local_checkpoint_message(proof: dict) -> str:
+    """A local verification is never a promise to resume paid work."""
+    if proof.get("can_resume") is not False or proof.get("verified_checkpoint") is not True:
+        return ""
+    if proof.get("code") == "REVIEW_BUDGET_HOLD":
+        counts = [proof.get(f"{key}_requirements") for key in ("completed", "pending", "total")]
+        if not all(type(n) is int and 0 <= n <= 10000 for n in counts):
+            return ""
+        done, pending, total = counts
+        budget = proof.get("budget")
+        if not isinstance(budget, dict) or not pending or done + pending != total:
+            return ""
+        quoted, balance = proof.get("required_reservation_usd"), budget.get("remaining_usd")
+        if (not all(type(n) in (int, float) and 0 <= n <= 10000 and math.isfinite(n)
+                    for n in (balance, quoted)) or quoted <= balance
+                or budget.get("uncertain_reservation_usd") != 0):
+            return ""
+        return (f"Review paused. {done} of {total} requirements reviewed. {pending} pending. "
+                f"The next check needed a ${quoted:.2f} reservation. This request had "
+                f"${balance:.2f} left. That check was never sent or charged. "
+                "The saved SQL is available for review.")
+    if proof.get("code") != "CHECKPOINT_READ_ONLY":
+        return ""
+    if proof.get("mode") == "resume_confirmed_planning":
+        state = ("Output plan verified. Source checks come next. No SQL draft yet."
+                 if proof.get("reuses_confirmed_plan") is True
+                 else "Scope verified. Planning is still pending. No SQL draft yet.")
+    elif proof.get("reused_generation") is True:
+        state = "Saved SQL verified. The draft is available for review."
+    else:
+        state = "Saved progress verified. SQL drafting is incomplete."
+    return (f"{state} Model access is off. Check Beta settings before continuing. "
+            "No model request was sent.")
 
 
 def review_receipt_message(proof: dict) -> str:

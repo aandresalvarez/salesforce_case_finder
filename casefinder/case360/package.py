@@ -69,17 +69,31 @@ def _retained_history(old: dict) -> Path:
     raise ValueError("The previous release's history location could not be verified.")
 
 
+def catalog_chain(context: dict) -> list[str]:
+    """The first digest is the explicit setup selection, the last is for new work."""
+    base = context.get("source_profile")
+    updates = context.get("catalog_updates", [])
+    if not base and not updates:
+        return []
+    if not isinstance(updates, list):
+        raise ValueError("Invalid catalog history.")
+    chain = [base, *updates]
+    if (any(not isinstance(v, str) or not re.fullmatch(r"[a-f0-9]{64}", v) for v in chain)
+            or len(set(chain)) != len(chain)):
+        raise ValueError("Invalid saved source snapshot.")
+    return chain
+
+
 def _carry_sources(old: dict, old_location: Path, target: Path) -> dict:
     snapshot = old.get("source_profile")
     if not snapshot:
         return {}
-    if not re.fullmatch(r"[a-f0-9]{64}", snapshot):
-        raise ValueError("Invalid saved source snapshot.")
+    chain = catalog_chain(old)
     source = Path(old["resource_root"])
     if source != old_location / "resources" or source != source.resolve():
         raise ValueError("Cannot verify the previous release's source directory.")
     history = old.get("precedent_snapshot")
-    paths = [snapshot, "vertex_serving_route_verification.json"]
+    paths = [*chain, "vertex_serving_route_verification.json"]
     if history:
         if not re.fullmatch(r"history/[a-zA-Z0-9_-]+\.sqlite", history):
             raise ValueError("Invalid saved history location.")
@@ -106,7 +120,7 @@ def _carry_sources(old: dict, old_location: Path, target: Path) -> dict:
                 else:
                     shutil.copy2(src, staged)
                 staged.rename(dest)
-    return {k: old[k] for k in ("source_profile", "cohort_ontology_mode",
+    return {k: old[k] for k in ("source_profile", "catalog_updates", "cohort_ontology_mode",
             "historical_condition", "precedent_snapshot", "history_setup",
             "setup_access", "setup_reauth") if k in old}
 
@@ -138,7 +152,7 @@ def _resume_legacy_install(location: Path, current: dict) -> dict:
         runs = _retained_history(old)
         if not runs.is_dir() or not any(runs.glob("run-*/preparation.json")):
             continue
-        identity = (runs, old["source_profile"], old.get("historical_condition"),
+        identity = (runs, tuple(catalog_chain(old)), old.get("historical_condition"),
                     old.get("cohort_ontology_mode"), old.get("precedent_snapshot"),
                     old.get("google_login_source"))
         compatible[identity] = (old, file.parent, runs)
@@ -294,6 +308,8 @@ def configure(context: Path, snapshot: str, principal: str, cap: float, route: s
                 and previous.get("expected_principal") == principal
                 and previous.get("route_verification_sha256") == route):
             policy["model_profile"] = "neon_xhigh"
+    if (snapshot or None) != value.get("source_profile"):
+        value.pop("catalog_updates", None)
     value.update(source_profile=snapshot or None, authorization_policy=policy)
     if principal:
         from . import budgets

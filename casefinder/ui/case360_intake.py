@@ -25,7 +25,7 @@ from .case360_conversation import (
     progress_text,
     render_sources,
 )
-from .case360_details import render_json, review_receipt_message
+from .case360_details import local_checkpoint_message, render_json, review_receipt_message
 from .case360_result import (
     partial_requirements,
     pending_filter_sources,
@@ -53,6 +53,9 @@ ERROR_TEXT = {
         "or exclude it and attach a readable copy."
     ),
     "CLARIFICATION_ANSWERS_REQUIRED": "Answer the blocking questions before confirming the scope.",
+    "READER_COVERAGE_REQUIRED": (
+        "Open Source notes for the analyst and check that the study questions cover each topic."
+    ),
     "INTAKE_RECEIPT_PENDING": (
         "The last scope request has no final receipt. Its charge is still reserved. "
         "Your document review and answers are saved. "
@@ -159,6 +162,7 @@ def render_verification_tasks(summary: dict) -> None:
     if not notes:
         return
     details = {item["text"]: item for item in summary.get("verification_tasks", [])}
+    source_checks = {item["text"]: item for item in summary.get("reader_checks", [])}
     labels = {"source": "Source check", "input": "Study input", "access": "Release permission"}
     with ui.expansion(f"Checks for the SQL team · {len(notes)}").classes("w-full"):
         ui.label(
@@ -170,6 +174,8 @@ def render_verification_tasks(summary: dict) -> None:
                 ui.label(
                     f"{labels[task['kind']]} · {SCOPE_LABELS[task['scope_field']]}"
                 ).classes("font-medium")
+            elif check := source_checks.get(note):
+                ui.label(labels[check["kind"]]).classes("font-medium")
             ui.label(note).classes("whitespace-pre-wrap")
 
 
@@ -571,6 +577,8 @@ def render(*, run_id: str | None = None) -> None:
         fields = {}
         required_note = None
         assumptions = None
+        coverage = state.get("reader_coverage")
+        coverage_button = None
         shown = dict((state.get("summary") or {}).get("fields", {}))
         shown_notes = list((state.get("summary") or {}).get("assumptions", []))
 
@@ -578,6 +586,10 @@ def render(*, run_id: str | None = None) -> None:
             # Keep the cursor and any draft edits while showing the saved form.
             if form is not controller():
                 return
+            if coverage_button is not None:
+                changed = coverage != form.state.get("reader_coverage")
+                coverage_button.set_visibility(not changed)
+                reload_notes.set_visibility(changed)
             active = form.answerable()
             for key, (card, control, badge) in cards.items():
                 saved = active.get(key)
@@ -825,6 +837,44 @@ def render(*, run_id: str | None = None) -> None:
                         ),
                     ).props("flat no-caps")
             ui.button("Add a question", on_click=lambda: edit_question()).props("flat no-caps")
+            if coverage and not state.get("analysis_stale"):
+                notes = state["reader_review"]["notes"]
+                pending_review = coverage["pending"]
+                with ui.column().classes("c360-card w-full"):
+                    ui.label(
+                        "Analyst check needed" if pending_review else "Analyst check saved"
+                    ).classes("font-medium")
+                    with ui.expansion(f"Source notes for the analyst · {len(notes)}").classes(
+                        "w-full"
+                    ):
+                        ui.label(
+                            "Compare these early notes with the questions and scope. "
+                            "Use Add a question for any missing decision. Confirming coverage "
+                            "leaves the answers and all open decisions unchanged."
+                        ).classes("c360-detail-note")
+                        for note in notes:
+                            ui.label(note["text"]).classes("whitespace-pre-wrap")
+
+                        async def review_coverage() -> None:
+                            if form is not controller() or (fields and not await save_scope()):
+                                return
+                            if form is not controller():
+                                return
+                            if coverage != form.state.get("reader_coverage"):
+                                redraw()
+                                return
+                            await mutate(
+                                "scope",
+                                {"reader_coverage": coverage["sha256"], "covered": pending_review},
+                            )
+
+                        coverage_button = ui.button(
+                            "All topics are covered" if pending_review else "Reopen analyst check",
+                            on_click=review_coverage,
+                        ).props("outline no-caps")
+                        reload_notes = ui.button(
+                            "Review updated topics", on_click=review_coverage
+                        ).props("outline no-caps")
         with decisions:
             if state.get("decisions"):
                 ui.label("Proposed decisions from your sources").classes("text-lg font-semibold")
@@ -1101,6 +1151,19 @@ def render(*, run_id: str | None = None) -> None:
             and row.get("finish") in {"MAX_TOKENS", "CONTINUATION"}
             for row in result.get("ledger", [])
         )
+        planning_cut = (
+            interrupted and not result.get("packages")
+            and (result.get("conversation") or {}).get("intake_review_required") is False
+            and [row.get("phase") for row in result.get("ledger") or []]
+            == ["intake", "intake-compact"]
+        )
+        if planning_cut:
+            with recovery, ui.column().classes("c360-card"):
+                ui.label("SQL preparation paused").classes("c360-card-title")
+                ui.label("Your scope and answers are saved. The beta will verify the saved plan "
+                         "and charges before continuing within your remaining budget.")
+                ui.button("Continue SQL preparation", on_click=continue_review).props(
+                    "unelevated no-caps")
         if draft_cut:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("SQL drafting was interrupted").classes("c360-card-title")
@@ -1236,6 +1299,7 @@ def render(*, run_id: str | None = None) -> None:
             else "Partial SQL draft saved. Check the unresolved criteria before use."
             if partial_requirements(result)
             else "Continue drafting from the saved response." if draft_cut
+            else "Planning stopped before a SQL draft was created." if planning_cut
             else ERROR_TEXT["SOURCE_RECEIPT_PENDING"]
             if interrupted_source_review(result) and measured
             and measured.get("uncertain_reservation_usd", 0) > 0
@@ -1261,6 +1325,12 @@ def render(*, run_id: str | None = None) -> None:
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if checked_view is not model["view"]:
+                return
+            if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
+                message = local_checkpoint_message(proof)
+                status.text = message or "Saved progress could not be verified."
+                if receipt_label is not None:
+                    receipt_label.text = status.text
                 return
             if proof.get("code") == "REVIEW_RECEIPT_PENDING":
                 if receipt_label is not None:
