@@ -793,6 +793,86 @@ def suggested_client():
     return client
 
 
+def test_analyst_coverage_follows_the_displayed_notes_without_answering(render, monkeypatch):
+    from casefinder.case360.intake import researcher_export
+
+    class Survey(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "intake_update" and params["action"] == "scope":
+                value = params["value"]
+                assert set(value) == {"reader_coverage", "covered"}
+                assert value["reader_coverage"] == "d" * 64
+                self.state["reader_coverage"]["pending"] = not value["covered"]
+                self.calls.append((method, copy.deepcopy(params)))
+                self.state["revision"] += 1
+                return {"artifact": {"artifact_id": "intake"}}
+            return await super().request(method, params, **kwargs)
+
+    client = Survey(analyzed=True)
+    original = copy.deepcopy(client.state["questions"])
+    note = "Early wording about the format of the export."
+    client.state.update(
+        reader_review={"notes": [{"kind": "draft", "text": note}]},
+        reader_coverage={"sha256": "d" * 64, "pending": True},
+    )
+    checks = [
+        {"text": "Check export permission.", "kind": "access"},
+        {"text": "Check time stamp availability.", "kind": "source"},
+    ]
+    client.state["summary"].update(
+        implementation_notes=[c["text"] for c in checks], reader_checks=checks
+    )
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "Analyst check needed" in tree.text and note in tree.text
+            assert "Release permission" in tree.text and "Source check" in tree.text
+            exported = researcher_export(client.state)
+            assert "When should age be measured?" in exported
+            assert note not in exported and all(c["text"] not in exported for c in checks)
+            press(tree, "All topics are covered")
+            await asyncio.sleep(0)
+            assert "Analyst check saved" in tree.text
+            assert client.state["reader_coverage"]["pending"] is False
+            press(tree, "Reopen analyst check")
+            await asyncio.sleep(0)
+            assert client.state["reader_coverage"]["pending"] is True
+            assert client.state["questions"] == original
+            assert not any(m in {"prepare_intake", "start_run"} for m, _ in client.calls)
+
+    asyncio.run(check())
+    error = BridgeError("READER_COVERAGE_REQUIRED", "Sensitive details")
+    assert "Source notes for the analyst" in flow.intake_failure_message(error)
+
+
+def test_changed_topics_require_a_new_review_even_with_no_investigator_questions(
+    render, monkeypatch
+):
+    client = IntakeClient(analyzed=True)
+    client.state.update(
+        reader_review={"notes": [{"kind": "draft", "text": "Early notes"}]},
+        reader_coverage={"sha256": "c" * 64, "pending": True},
+        questions=[],
+    )
+    session = flow.IntakeSession(client)
+    monkeypatch.setattr(flow, "IntakeSession", lambda *args, **kwargs: session)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            session.state["reader_coverage"] = {"sha256": "e" * 64, "pending": True}
+            press(tree, "All topics are covered")
+            await asyncio.sleep(0)
+            assert not any(m == "intake_update" for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_suggestion_is_optional_editable_shared_and_never_applied_on_render(render, monkeypatch):
     client = suggested_client()
     client.state["questions"][0]["answer"] = "My unfinished answer"
