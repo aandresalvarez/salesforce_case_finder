@@ -1,9 +1,71 @@
 """User decisions through real NiceGUI callbacks; no private runtime or data."""
 import asyncio
+import json
 from unittest.mock import AsyncMock
 
 from casefinder.case360 import session
 from casefinder.ui import case360_close, case360_history
+
+
+def test_installed_references_stay_separate_and_fail_closed_across_pages(render, monkeypatch):
+    from nicegui import core
+
+    method = "check_saved_references"
+    client = SyntheticClient()
+    client.capabilities = []
+    pins = {"artifact_sha256": "a"*64, "contract_sha256": "b"*64, "snapshot_sha256": "c"*64}
+    view = {"contract_sha256": pins["contract_sha256"],
+            "artifact": {"sha256": pins["artifact_sha256"]},
+            "reference_snapshot": pins["snapshot_sha256"]}
+    assert not render(lambda: case360_history._offer_reference_check(client, "run", view)).buttons()
+    client.capabilities = [method]
+
+    def page(i):
+        src = "demo.shc_clarity_filtered_latest.loans"
+        ref = src.rpartition(".")[0] + ".zc_state"
+        col = f"state{i}_c"
+        book = {"field": src + "." + col, "status": "EXAMPLES_ONLY", "catalog": ref,
+                "physical_table": ref, "key": "state_c", "observed_at": "2026-02-01",
+                "examples": [["A", "Returned"]]}
+        row = {"table": src, "requirement_ids": ["R3"], "lookup_requirement_ids": {col: ["R3"]},
+               "lookup_examples_only": {col: book}}
+        return {**pins, "schema": "case360_installed_references/1", "saved_snapshot": "d"*64,
+                "total": 2, "status": "EXAMPLES_ONLY", "has_examples": True,
+                "sources": [row], "offset": i, "next_offset": None if i else 1,
+                "source_map_sha256": "e"*64, "imported_at": "2026-02-02", "remote_calls": 0,
+                "review_changed": False}
+
+    tree = render(lambda: case360_history._offer_reference_check(client, "run", view))
+    button = next(b for b in tree.buttons() if b.text == "Check installed code references")
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        for corrupt in (None, {"saved_snapshot": "f"*64}, {"sources": [{}]}, {"offset": 0},
+                        {"remote_calls": 1}, {"review_changed": True}, {"sources": []}):
+            async def read(method, params, *, run_id, changes=corrupt):
+                await asyncio.sleep(0)
+                i = params["offset"]
+                return {**page(i), **(changes if changes and i else {})}
+            client.request = AsyncMock(side_effect=read)
+            tree.press(button)
+            tree.press(button)
+            for _ in range(6):
+                await asyncio.sleep(0)
+            assert button.enabled
+            calls = client.request.await_args_list
+            assert len(calls) == 2
+            for i, call in enumerate(calls):
+                assert call.args == (method, {**pins, "offset": i})
+                assert call.kwargs == {"run_id": "run"}
+            labels = [el.text for el in tree.of_type("Label")]
+            if corrupt:
+                assert "A · Returned" not in labels
+                assert any("Could not verify" in label for label in labels)
+            else:
+                assert labels.count("A · Returned") == 2
+                assert any("different snapshot · dddddddddddd" in label for label in labels)
+                assert any("Installed references · 2026-02-02 · cccccccccccc" in t for t in labels)
+    asyncio.run(check())
 
 
 class SyntheticClient:
@@ -178,3 +240,84 @@ def test_reopened_draft_preserves_text_and_centers(render):
     assert tree.of_type("Textarea")[0].value == "Synthetic orders age 1 to 18."
     assert tree.of_type("Select")[0].value == ["LPCH"]
     assert not next(b for b in tree.buttons() if b.text == "Start authorized request").enabled
+
+
+def test_partial_review_shows_the_saved_sql_in_history(render, monkeypatch):
+    from nicegui import core
+
+    client = SyntheticClient()
+    client.rows[0].update(execution_status="RUNNING", draft_available=True,
+                          artifact={"sha256": "a" * 64})
+    query = "SELECT sample_key FROM synthetic_samples"
+    result = {"execution_status": "RUNNING", "packages": [
+        {"package": {"cohort": {"sql": query}},
+         "deliveries": [{"id": "counts", "sql": "SELECT 1"}]}]}
+    client.artifact = AsyncMock(return_value=result)
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+        await asyncio.sleep(0)
+        with tree.client:
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+        client.request = AsyncMock(return_value=client.rows[0])
+        tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+        await asyncio.sleep(0)
+        assert "independent review pending" in tree.text
+        assert any(getattr(el, "content", None) == query for el in tree.elements)
+        assert not any("Resume verified" in label for label in tree.button_labels())
+
+    asyncio.run(check())
+
+
+def test_history_reads_saved_code_sources_once_and_never_borrows_another_runs_labels(
+    render, monkeypatch,
+):
+    from nicegui import core
+
+    client = SyntheticClient()
+    client.rows[0]["artifact"] = {"sha256": "d" * 64}
+    client.rows.append({**client.rows[0], "run_id": "run-other", "artifact": {"sha256": "e" * 64}})
+    src = "demo.shc_clarity_filtered_latest.loans"
+    ref = "demo.shc_clarity_filtered_latest.zc_state"
+    book = {"field": src + ".state_c", "status": "EXAMPLES_ONLY", "catalog": ref,
+            "physical_table": ref, "key": "state_c", "observed_at": "2026-01-01",
+            "examples": [["A", "Returned"]]}
+    record = {"sources": [{"table": src, "requirement_ids": ["R3"],
+                           "lookup_requirement_ids": {"state_c": ["R3"]},
+                           "lookup_examples_only": {"state_c": book}}]}
+    part = {"type": "text", "text": json.dumps(record)}
+    later = {"tool": "starr_prior_lookup", "result": {"content": [part]}}
+    first = {"tool": "source_map_lookup", "result": {"content": [
+        {"type": "text", "text": '{"sources":[]}'}, {"type": "text", "text": "invalid"},
+    ]}}
+    other = {"tool": "other_observation", "result": {"content": [part]}}
+    partial = {**book, "examples": [["A"]]}
+    broken = {"sources": [{**record["sources"][0], "lookup_examples_only": {"state_c": partial}}]}
+    bad = {"tool": "source_map_lookup",
+           "result": {"content": [{"type": "text", "text": json.dumps(broken)}]}}
+    client.artifact = AsyncMock(side_effect=[{"source_evidence": [first, later, later]},
+                                             {"source_evidence": [first, other, bad]}])
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+        await asyncio.sleep(0)
+        client.request = AsyncMock(side_effect=client.rows)
+        for row, expected in zip(client.rows, (1, 0), strict=True):
+            with tree.client:
+                tree.of_type("Select")[0].value = [row["run_id"]]
+            tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+            await asyncio.sleep(0)
+            texts = [el.text for el in tree.of_type("Label")]
+            assert texts.count("A · Returned") == expected
+            assert texts.count("Study requirements · R3") == expected
+        assert all(call.args[0] == "get_run" for call in client.request.await_args_list)
+        assert [call.args[0] for call in client.artifact.await_args_list] == [
+            "run-synthetic", "run-other",
+        ]
+    asyncio.run(check())

@@ -1654,7 +1654,7 @@
                       "properties": {
                         "revision": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 0
                         },
                         "sha256": {
                           "type": "string",
@@ -2148,6 +2148,66 @@
               },
               "required": [
                 "revision"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocol",
+            "kind",
+            "request_id",
+            "run_id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "const": "case360.desktop/1"
+            },
+            "kind": {
+              "const": "command"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,96}$"
+            },
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,96}$"
+            },
+            "method": {
+              "const": "check_saved_references"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "artifact_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "contract_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "snapshot_sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 383
+                }
+              },
+              "required": [
+                "artifact_sha256",
+                "contract_sha256",
+                "snapshot_sha256",
+                "offset"
               ],
               "additionalProperties": false
             }

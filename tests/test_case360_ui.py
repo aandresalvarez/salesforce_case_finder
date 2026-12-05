@@ -27,6 +27,257 @@ def test_completed_hold_does_not_appear_approved(render):
     assert "Run query" not in tree.button_labels()
 
 
+def test_partial_source_warning_survives_compilation_reopen_and_an_optimistic_review(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import current_dry_run_status, partial_requirements, render_first_draft, render_result
+
+    sql = "WITH items AS (SELECT 1 AS id) SELECT id FROM items"
+    draft = {"package": {"cohort": {"sql": sql}, "unresolved_requirements": []},
+             "package_sha256": "a" * 64, "deliveries": []}
+    partial = {"schema": "case360_partial_draft/1", "status": "NEEDS_EVIDENCE", "requirement_ids": ["R2"]}
+    gap = {"kind": "required_filter", "requirement_ids": ["R2"], "reason": "Missing status code list."}
+    original = {"execution_status": "RUNNING", "quality_status": "HOLD", "packages": [draft],
+                "partial_draft": partial, "unresolved_obligations": [gap, gap], "real_provider_calls": 0,
+                "contract": {"requirements": [{"id": "R2", "statement": "Only include posted orders."}]}}
+    initial = render(lambda: render_first_draft(original))
+    assert "Partial SQL draft · Hold" in initial.text
+    assert "Only include posted orders." in initial.text and "Missing status code list." in initial.text
+    saved = {**original, "execution_status": "COMPLETED", "reviews": [{"verdict": "all_covered"}],
+             "validations": [{"package_sha256": draft["package_sha256"], "cohort_check": {
+                 "cohort_sha256": hashlib.sha256(sql.encode()).hexdigest(),
+                 "objective": {"dry": {"valid": True, "sent": True}}}}]}
+    assert current_dry_run_status(saved).startswith("Passed")
+    reopened = render(lambda: render_result(saved))
+    assert "Partial SQL draft · Hold" in reopened.text
+    assert "A dry run checks compilation only." in reopened.text
+    assert partial_requirements(saved) == ["R2"]
+    assert partial_requirements({"packages": [draft], "requirement_plan": {"partial_draft": partial}}) == ["R2"]
+    assert not partial_requirements({"packages": [draft]})
+
+
+def test_missing_source_values_open_the_pending_checks_with_grouped_analyst_details(render):
+    field = "project.shc_clarity_filtered_latest.loan.return_code"
+    missing = {"kind": "required_filter", "status": "NEEDS_EVIDENCE", "lookup_field": field,
+               "lookup": {"status": "MISSING_CATALOG", "options": [{"catalog": "shc.zc_return"}]}}
+    choices = [{"catalog": "lpch.zc_first"}, {"catalog": "lpch.zc_second"}]
+    unclear = dict(missing, lookup_field="project.lpch_clarity_filtered_latest.loan.state",
+                   lookup={"status": "AMBIGUOUS_LOOKUP", "options": choices})
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD", "stop_reason": "Frozen evidence incomplete",
+              "unresolved_obligations": [missing, missing, unclear],
+              "pending_decisions": [{"question": "How long is the loan period?"}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "Pending"
+    assert "No SQL was drafted in this attempt." in tree.text
+    assert "researcher does not need to supply database codes" in tree.text
+    assert "How long is the loan period?" in tree.text
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count(field) == 1
+    assert "shc.zc_return" in labels and "lpch.zc_first" in labels and "lpch.zc_second" in labels
+    assert "Frozen evidence incomplete" in labels
+    assert "Experimental draft for human review" not in tree.text
+
+
+def test_source_gaps_do_not_replace_an_available_saved_draft(render):
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD", "packages": [
+                  {"version": 1, "package": {"cohort": {"sql": "SELECT 1 AS library_id"}}}],
+              "unresolved_obligations": [{"kind": "required_filter", "status": "NEEDS_EVIDENCE",
+                  "lookup_field": "t.state", "lookup": {"status": "MISSING_CATALOG"}}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    assert "SELECT 1 AS library_id" in tree.text
+    assert "No SQL was drafted" not in tree.text
+    assert "Source verification needed" in tree.text
+    assert "The saved SQL is available for review." in tree.text
+
+
+def test_analyst_sees_cited_field_note_and_unverified_key_separately_from_codes(render):
+    field = "project.shc_clarity_filtered_latest.loans.status"
+    note = {"epic_snapshot": "frozen-4",
+            "references": ["project.shc_clarity_filtered_latest.receipt.final_state"],
+            "description": "The loan field can describe a template. See RECEIPT.FINAL_STATE."}
+    key = {"field": "project.shc_clarity_filtered_latest.template.id",
+           "relationship_id": "r5", "epic_snapshot": "frozen-4"}
+    check = {"kind": "required_filter", "status": "NEEDS_EVIDENCE", "lookup_field": field,
+             "lookup": {"status": "NO_DOCUMENTED_LOOKUP", "field_note": note, "related_key": key}}
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "unresolved_obligations": [check, check]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "Pending"
+    assert "Epic field note" in tree.text and "frozen-4" in tree.text
+    assert "Related key" in tree.text and key["field"] in tree.text
+    assert "does not establish eligible values" in tree.text
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count(note["description"]) == 1
+    assert labels.count(note["references"][0]) == 1
+    assert "Confirm scope" not in tree.button_labels()
+
+
+def test_saved_review_shows_only_cited_source_leads_from_the_original_snapshot(render):
+    from casefinder.ui.case360_result import _render_contrasts
+
+    origin = {"field": "shc.zc_state.name", "revision": "abc123", "deployment_verified": False,
+              "join": {"field": "shc.loans.state_c", "key": "shc.zc_state.code",
+                       "path": "loans.sql", "line": 24},
+              "lookup_status": "MISSING_CATALOG", "catalogs": [{"catalog": "shc.zc_state"}],
+              "citations": [{"path": "loans.sql", "line": 15}]}
+    routes = {"status": "ORIGINAL_SNAPSHOT",
+              "fields": {"common.loans.state": {"projection": origin},
+                         "common.other.state": {"possible_label": "other_table.name"}}}
+    report = {"schema": "case360_condition_contrasts/1", "items": [], "source_routes": routes,
+              "unbound_fields": [{"table": "common.loans", "column": "state",
+                                  "reason": "NO_INPUT"}]}
+    tree = render(lambda: _render_contrasts(report))
+    assert "snapshot used for this draft" in tree.text
+    assert "shc.zc_state.name" in tree.text and "shc.loans.state_c → shc.zc_state.code" in tree.text
+    assert "line 24" in tree.text and "line 15" in tree.text and "abc123" in tree.text
+    assert "lacks the code list" in tree.text and "other_table.name" not in tree.text
+    assert "Check the deployed version" in tree.text
+    assert not tree.button_labels()
+    routes["status"] = "UNVERIFIED_ORIGINAL_SOURCES"
+    missing = render(lambda: _render_contrasts(report))
+    assert "could not be verified" in missing.text
+    assert "shc.zc_state.name" not in missing.text
+    assert "no recorded value" in missing.text
+
+
+def test_projection_with_a_codebook_still_needs_verification_for_the_derived_field(render):
+    projection = {"field": "shc.receipts.state_c", "revision": "rev-4", "lookup_status": "IMPORTED",
+                  "deployment_verified": False, "catalogs": [{"catalog": "shc.zc_return"}]}
+    gap = {"kind": "required_filter", "status": "NEEDS_EVIDENCE",
+           "lookup_field": "common.receipts.state",
+           "lookup": {"status": "OUTSIDE_CLARITY", "projection": projection}}
+    other = dict(gap, lookup_field="shc.receipts.reason_c",
+                 lookup={"status": "MISSING_EPIC_DEFINITION",
+                         "possible_label": "shc.receipts.reason_name"})
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "unresolved_obligations": [gap, other]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert "shc.receipts.reason_name" in tree.text and "Possible label" in tree.text
+    assert "still need verification" in tree.text and "shc.zc_return" in tree.text
+    assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
+
+
+def test_event_date_warning_follows_the_delivered_statement_and_test_inventory(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _event_dates, _render_contrasts
+
+    sql = "SELECT loan_date FROM loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    package = {"package_sha256": "a" * 64, "deliveries": [{"id": "loans", "sql": sql,
+                                                           "sql_sha256": digest}]}
+    counts = dict(fixtures=1, rows=2, missing_column=1, null_date=1, invalid_date=0,
+                  same_day=0, different_days=0)
+    row = dict(delivery_id="loans", sql_sha256=digest, requirement_ids=["period"],
+               table="library.loans", epic_snapshot="edition", observation_sha256="b" * 64,
+               planned=dict(column="loan_date", description="Book checkout.", type="DATE"),
+               alternative=dict(column="return_date", description="Library return.", type="DATE"),
+               status="CHECK_EVENT_DATE", coverage=counts)
+    report = dict(schema="case360_condition_contrasts/1", event_dates=[row])
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "The SQL reads loan_date" in shown.text and "return_date" in shown.text
+    assert "No passing whole-query test" in shown.text and digest[:12] in shown.text
+    assert "Book checkout." in shown.text and "Library return." in shown.text
+    assert not _event_dates({**report, "package_sha256": "c" * 64}, package)
+    changed = {**package, "deliveries": [{**package["deliveries"][0], "sql": sql + " LIMIT 1"}]}
+    assert not _event_dates(report, changed)
+    for invalid in (dict(rows=3), dict(fixtures=True), dict(null_date=-1), dict(fixtures=0)):
+        assert not _event_dates({"event_dates": [{**row, "coverage": {**counts, **invalid}}]}, package)
+    counts.update(missing_column=0, different_days=1)
+    verified = render(lambda: _render_contrasts(report, package))
+    assert "Different days · 1" in verified.text
+    assert "No passing whole-query test" not in verified.text
+
+
+def test_replayed_code_effects_are_bound_to_the_actual_delivered_sql(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _dictionary_pairs, _render_contrasts
+
+    sql = "SELECT COUNT(loan_id) AS loan_count FROM loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    package = {"package_sha256": "a"*64, "deliveries": [{"id": "loans", "sql": sql,
+                                                        "sql_sha256": digest}]}
+    row = {"delivery_id": "loans", "sql_sha256": digest, "site": "SHC",
+           "reason": "NULL_TEST_ONLY", "status": "UNCHANGED_ON_SYNTHETIC_PAIR",
+           "rows_each": 1, "field": "loans.state_c", "catalog": "zc_states",
+           "observed_at": "2026-01-02", "requirement_ids": ["R1"], "check_id": "REVIEW_1",
+           "first": {"label": "Returned", "code": "R"}, "second": {"label": "Lost", "code": "L"},
+           "same_counts": {"loan_count": 1}, "pair_sha256": ["b"*64, "c"*64]}
+    report = {"schema": "case360_condition_contrasts/1", "dictionary_pairs": [row]}
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "Returned (R) → Lost (L)" in shown.text
+    assert "loan_count · 1 in both tests" in shown.text
+    assert digest[:12] in shown.text and "synthetic data only" in shown.text
+    assert not _dictionary_pairs({**report, "package_sha256": "f"*64}, package)
+    for changes in ({"pair_sha256": ["d"*64]*2}, {"rows_each": 2}, {"first": {}},
+                    {"sql_sha256": "e"*64}, {"same_counts": {"a": "invalid"}}):
+        assert not _dictionary_pairs({"dictionary_pairs": [{**row, **changes}]}, package)
+    package["deliveries"][0]["sql"] += " "
+    assert not _dictionary_pairs(report, package)
+
+
+def test_analyst_sees_filters_for_the_latest_draft_only(render):
+    old = {"schema": "case360_condition_contrasts/1", "items": [
+        {"column": "old_value", "status": "UNKNOWN", "table": "old"}]}
+    current = {"schema": old["schema"], "items": [
+        {"column": "event_status", "table": "civic.classes", "output_column": "completed",
+         "reason": "COUNT_OR_ROW_NOT_PRESERVED", "status": "UNKNOWN"},
+        {"column": "proven", "table": "civic.members", "status": "PASS"}],
+        "unbound_fields": [{"column": "member_type", "table": "civic.members",
+                            "reason": "SINGLE_VALUE", "status": "UNKNOWN"}]}
+    result = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "conversation": {"waiting": False},
+              "packages": [{"package_sha256": "new", "package": {"cohort": {"sql": "SELECT 1"}}}],
+              "validations": [{"package_sha256": key, "semantic": {
+                  "checks": {"condition_contrasts": report}}} for key, report in
+                  [("old", old), ("new", current)]]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    labels = [e.text for e in tree.of_type("Label")]
+    assert labels.count("Filters to check before using this draft") == 1
+    assert "civic.classes.event_status → completed" in labels
+    assert "civic.members.member_type" in labels
+    assert "old.old_value" not in labels and "civic.members.proven" not in labels
+    assert "only one value" in tree.text and "same row" in tree.text
+    assert "Confirm scope" not in tree.button_labels()
+    result["validations"].append({"package_sha256": "new"})
+    assert "Filters to check" not in render(lambda: case360_page.render_result(result)).text
+
+
+def test_field_read_warnings_are_tied_to_the_delivery_bytes_and_do_not_require_a_verdict(render):
+    import hashlib
+
+    sql = "SELECT count(*) FROM classes WHERE state IS NOT NULL"
+    stamp = hashlib.sha256(sql.encode()).hexdigest()
+    delivery = {"id": "totals", "sql": sql, "sql_sha256": stamp}
+    row = {"delivery_id": "totals", "table": "civic.local.classes", "sql_sha256": stamp,
+           "null_test_only": ["state"], "not_referenced": ["kind", "program_id"]}
+    report = {"schema": "case360_condition_contrasts/1", "items": [], "unbound_fields": [],
+              "unresolved_field_usage": [row, dict(row, delivery_id="old-output"),
+                                         dict(row, sql_sha256="older", table="old_table")]}
+    result = {"conversation": {"waiting": False}, "execution_status": "FAILED",
+              "quality_status": "HOLD",
+              "packages": [{"package_sha256": "latest", "deliveries": [delivery],
+                            "package": {"cohort": {"sql": "SELECT id FROM people"}}}],
+              "validations": [{"package_sha256": "latest", "semantic": {
+                  "checks": {"condition_contrasts": report}}}]}
+    tree = render(lambda: case360_page.render_result(result))
+    assert tree.of_type("TabPanels")[0].value == "SQL"
+    assert "totals · civic.local.classes" in tree.text
+    assert "only checks whether a value is present" in tree.text
+    assert "does not read these fields" in tree.text and "kind, program_id" in tree.text
+    # Raw diagnostics stay available separately in the Checks tab.
+    notices = "\n".join(label.text for label in tree.of_type("Label"))
+    assert "totals · civic.local.classes" in notices
+    assert "old_table" not in notices and "old-output" not in notices
+    delivery["sql"] += " LIMIT 1"
+    assert "only checks whether" not in render(lambda: case360_page.render_result(result)).text
+
+
 def test_saved_preparation_can_open_review_before_analysis(render):
     tree = render(lambda: case360_page.render_result({"contract": {"case_id": "DRAFT"}}))
     assert "does not have an analysis result yet" in tree.text
@@ -202,3 +453,16 @@ def test_paid_request_requires_connection_budget_approval_and_separate_start(ren
         assert not buttons["Authorize this budget"].enabled
 
     asyncio.run(check())
+
+
+def test_dated_example_rows_are_marked_as_technical_leads(render):
+    from casefinder.ui.case360_result import _render_lookup_origin
+
+    record = {"status": "EXAMPLES_ONLY", "physical_table": "local.loan_categories",
+              "catalog": "site.labels", "observed_at": "2026-03-20", "key": "code",
+              "field": "loans.state", "examples": [["A", "Open"], ["Z", "Closed"]],
+              "evidence": {"possible_label_only": "loans.state_name"}}
+    screen = render(_render_lookup_origin, {"lookup_examples_only": record})
+    for expected in ("values to exclude", "relationship is unconfirmed", "A · Open",
+                     "Z · Closed", "2026-03-20", "loans.state → site.labels.code"):
+        assert expected in screen.text

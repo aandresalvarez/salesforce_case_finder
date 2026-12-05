@@ -23,6 +23,12 @@ def test_generated_sql_status_requires_exact_cohort_and_every_output():
                   "domain_checks": [{"sql_sha256": sha(delivery),
                                      "objective": {"dry": {"valid": True, "sent": True}}}]}]}
     assert current_dry_run_status(result) == "Passed for this SQL and all outputs"
+    validation = result["validations"][0]
+    for row in [validation["cohort_check"], *validation["domain_checks"]]:
+        row["objective"]["dry"].update(valid=False, sent=False)
+    assert current_dry_run_status(result) == "Not submitted in this run"
+    row["objective"]["dry"]["sent"] = True
+    assert current_dry_run_status(result) == "Needs attention — see Checks"
     result["packages"][0]["deliveries"][0]["sql"] = "SELECT 3"
     assert current_dry_run_status(result) == "Not verified for every output"
     result["packages"][0]["package"]["cohort"]["sql"] = "SELECT 4"

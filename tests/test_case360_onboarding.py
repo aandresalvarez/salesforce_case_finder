@@ -1,6 +1,7 @@
 """Fresh testers must not borrow the developer's account or authorize hidden work."""
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -236,6 +237,36 @@ def test_budget_requires_own_sign_in_and_does_not_create_run_authorization(insta
     assert value["authorization_policy"]["expected_principal"] == "tester@example.edu"
     assert value["authorization_policy"]["max_paid_usd"] == 10
     assert not (context.parent / "runs").exists()
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_new_setup_honors_only_the_explicit_verified_pilot_model(install, selected):
+    root, context = install
+    proof = {"models": ["gemini-4-argon", "gemini-4-neon"], "status": "verified"}
+    if selected:
+        proof["pilot_model_profile"] = "neon_xhigh"
+    name = "vertex_serving_route_verification.json"
+    route = root / "pilot-resources" / name
+    route.write_text(json.dumps(proof))
+    bootstrap = route.with_name("bootstrap.json")
+    settings = json.loads(bootstrap.read_text())
+    settings["route_sha256"] = hashlib.sha256(route.read_bytes()).hexdigest()
+    bootstrap.write_text(json.dumps(settings))
+    onboarding.provision(root, context)
+    saved = json.loads(context.read_text())
+    saved["google_account"] = "analyst@example.invalid"
+    preferences.atomic_json(context, saved)
+    onboarding.save_budget(context, 9)
+    policy = json.loads(context.read_text())["authorization_policy"]
+    assert policy.get("model_profile") == ("neon_xhigh" if selected else None)
+    assert not (context.parent / "runs").exists()
+    if selected:
+        onboarding.save_budget(context, 0)
+        before = context.read_bytes()
+        (Path(saved["resource_root"]) / name).write_text("{}")
+        with pytest.raises(onboarding.SetupError, match="routing record"):
+            onboarding.save_budget(context, 9)
+        assert context.read_bytes() == before
 
 
 def test_setup_ui_connects_the_testers_terminal_account(render, install, monkeypatch):

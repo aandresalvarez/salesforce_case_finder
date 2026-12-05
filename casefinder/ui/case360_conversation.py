@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from collections.abc import Iterable, Iterator
+from itertools import chain
 
 from nicegui import ui
 
@@ -64,6 +66,12 @@ def active_request(value: str | None = None, *, save: bool = False) -> str | Non
 
 def progress_text(item: dict) -> str:
     kind = item.get("kind")
+    if kind == "review_progress":
+        verb = {"restore_report": "Restoring saved assessments", "check": "Checking findings",
+                "assess": "Reviewing requirements"}.get(item.get("step"), "Reviewing requirements")
+        if item.get("step") == "check" and item.get("batch_number"):
+            verb = f"Checking findings (group {item['batch_number']} of {item['batch_count']})"
+        return verb + " · " + ", ".join(item.get("requirement_ids", []))
     if kind == "stage":
         return PHASES.get(item.get("stage"), "Processing the request")
     if kind == "model":
@@ -84,22 +92,111 @@ def progress_text(item: dict) -> str:
     return f"{verb} {tool}" + (f": {item['query']}" if item.get("query") else "")
 
 
-def render_sources(preparation: dict) -> None:
-    evidence = preparation.get("source_evidence") or {}
-    if isinstance(evidence, list):
-        for observation in evidence:
-            if observation.get("tool") == "source_map_lookup":
-                for part in observation.get("result", {}).get("content", []):
-                    if part.get("type") == "text":
-                        try:
-                            evidence = json.loads(part["text"])
-                        except (ValueError, KeyError):
-                            continue
-                        break
-                if isinstance(evidence, dict):
-                    break
-    if not isinstance(evidence, dict):
+def _recorded_source_maps(artifact: dict) -> Iterator[dict]:
+    """Read only the evidence in this saved artifact, never an installation's newer index."""
+    evidence = artifact.get("source_evidence")
+    if isinstance(evidence, dict):
+        yield evidence
+    if not isinstance(evidence, list):
         return
+    for observation in evidence:
+        if not isinstance(observation, dict) or observation.get("tool") not in {
+            "source_map_lookup", "starr_prior_lookup",
+        }:
+            continue
+        result = observation.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("content"), list):
+            continue
+        for part in result["content"]:
+            if not isinstance(part, dict) or part.get("type") != "text":
+                continue
+            try:
+                record = json.loads(part["text"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            if isinstance(record, dict) and isinstance(record.get("sources"), list):
+                yield record
+
+
+def render_saved_code_leads(artifact: dict) -> None:
+    render_code_leads(_recorded_source_maps(artifact))
+
+
+def _complete_lead(book: dict) -> bool:
+    """An incomplete optional citation must not prevent the saved SQL from opening."""
+    entries = book.get("examples")
+    if (not isinstance(entries, list) or not entries or
+            not all(isinstance(pair, list) and len(pair) == 2
+                    and all(isinstance(value, str) for value in pair) for pair in entries)):
+        return False
+    proof = book.get("evidence", {})
+    if not isinstance(proof, dict):
+        return False
+    epic, starr = proof.get("epic"), proof.get("starr")
+    if epic and (not isinstance(epic, dict) or not epic.get("epic_snapshot")
+                 or not epic.get("relationship_id")):
+        return False
+    if starr and (not isinstance(starr, dict) or not isinstance(starr.get("revision"), str)
+                  or not isinstance(starr.get("join"), dict)
+                  or not {"path", "line"} <= starr["join"].keys()):
+        return False
+    return all(book.get(k) for k in ("physical_table", "observed_at", "key"))
+
+
+def render_code_leads(records: Iterable[dict]) -> int:
+    """Offer the analyst dated examples with their own field and requirement citations."""
+    from .case360_result import _render_lookup_origin
+
+    leads = {}
+    seen = set()
+    sources = (row for record in records if isinstance(record.get("sources"), list)
+               for row in record["sources"] if isinstance(row, dict))
+    for row in sources:
+        table = row.get("table")
+        requirements = row.get("requirement_ids")
+        matched = row.get("matched_lookup_terms", {})
+        examples = row.get("lookup_examples_only")
+        origins = row.get("lookup_requirement_ids")
+        if (not isinstance(table, str) or table.count(".") != 2 or not all(table.split("."))
+                or not isinstance(requirements, list) or not isinstance(matched, dict)
+                or not isinstance(examples, dict) or not isinstance(origins, dict)):
+            continue
+        for name, book in examples.items():
+            ids = origins.get(name)
+            terms = matched.get(name, [])
+            if (not isinstance(book, dict) or book.get("status") != "EXAMPLES_ONLY"
+                    or book.get("field") != f"{table}.{name}"
+                    or not isinstance(terms, list) or not all(isinstance(t, str) for t in terms)
+                    or not isinstance(ids, list) or not ids
+                    or not all(isinstance(r, str) and r in requirements for r in ids)
+                    or not _complete_lead(book)):
+                continue
+            catalog = book.get("catalog")
+            if (not isinstance(catalog, str) or not catalog.rpartition(".")[2]
+                    or catalog.rpartition(".")[0] != table.rpartition(".")[0]):
+                continue
+            key = json.dumps([book, ids, terms], sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                leads.setdefault(catalog, []).append((book, ids, terms))
+    if not leads:
+        return 0
+    with ui.expansion(f"Code references for analysts · {len(leads)}").classes("w-full"):
+        ui.label("These are possible sources. A label may describe something to exclude. "
+                 "Check the institution, dates and meaning before using a code.")
+        for catalog, matches in sorted(leads.items()):
+            with ui.expansion(catalog).classes("w-full text-sm break-all"):
+                for book, ids, terms in matches:
+                    if terms:
+                        ui.label("Matched words · " + ", ".join(terms))
+                    ui.label("Study requirements · " + ", ".join(ids)).classes("c360-detail-note")
+                    _render_lookup_origin({"lookup_examples_only": book})
+    return len(seen)
+
+
+def render_sources(preparation: dict) -> None:
+    records = _recorded_source_maps(preparation)
+    evidence = next(records, {})
     names = []
     for row in evidence.get("sources", []):
         names.append("BigQuery · " + str(row.get("table", "Candidate source")))
@@ -107,6 +204,7 @@ def render_sources(preparation: dict) -> None:
         names.append("Epic · " + str(row.get("table_name", "Document")))
     for row in evidence.get("repository_documents", []):
         names.append("STARR · " + str(row.get("path", row.get("id", "Definition"))))
+    render_code_leads(chain([evidence], records))
     with ui.expansion(f"Source candidates · {len(names)}", value=False).classes("w-full"):
         ui.label("Evidence from the imported snapshot. Availability and meaning "
                  "are checked during analysis.").classes("c360-detail-note")
@@ -315,11 +413,13 @@ def render(*, run_id: str | None = None) -> None:
                         state["continue_controls"].append(next_button)
             elif "execution_status" in result:
                 stage(2 if result.get("packages") else 1)
-                from .case360_result import current_dry_run_status
+                from .case360_result import current_dry_run_status, partial_requirements
 
                 compiled = current_dry_run_status(result) == "Passed for this SQL and all outputs"
                 if view.get("sql_revisions_artifact"):
                     status.text = "Review the checks for your selected SQL version below."
+                elif partial_requirements(result):
+                    status.text = "Partial SQL draft saved. Check the unresolved criteria before use."
                 elif result["execution_status"] != "COMPLETED":
                     status.text = "Analysis stopped. Your request and saved work are preserved."
                 elif result.get("packages") and compiled:

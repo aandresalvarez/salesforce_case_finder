@@ -11,6 +11,18 @@ from casefinder.case360.intake import SCOPE_LABELS, researcher_export
 from casefinder.ui import case360_intake as flow
 
 
+def test_scope_failure_identifies_the_field_without_surfacing_private_content():
+    def diagnostic(text):
+        return flow.intake_failure_message(BridgeError("SCOPE_INCOMPLETE", text))
+
+    for key, label in SCOPE_LABELS.items():
+        assert label in diagnostic(f"Review the {key.replace('_', ' ')} field before confirming the study scope.")
+    assert "when to measure age" in diagnostic(
+        "Review the age reference against the study eligibility and requested output."
+    )
+    assert "sensitive" not in diagnostic("sensitive source text")
+
+
 class IntakeClient:
     def __init__(self, *, analyzed=False, prepared=False, fail_save=False):
         self.calls = []
@@ -125,6 +137,63 @@ def press(tree, label):
     tree.press(next(b for b in tree.buttons() if b.text == label))
 
 
+@pytest.mark.parametrize("saved_sql", [False, True])
+def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(
+    render, monkeypatch, saved_sql
+):
+    class MissingReference(IntakeClient):
+        def view(self):
+            return {**super().view(), "execution_status": "FAILED",
+                    "artifact": {"artifact_id": "result", "sha256": "a" * 64}}
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(
+                    execution_status="FAILED", quality_status="HOLD",
+                    scope_confirmation_required=False,
+                    contract={"requirements": [{"id": "R1", "statement": "List active items."}]},
+                    packages=([{"version": 1, "package": {"cohort": {"sql": "SELECT 1 AS item"}}}]
+                              if saved_sql else []),
+                    unresolved_obligations=[{
+                        "kind": "required_filter", "status": "NEEDS_EVIDENCE",
+                        "lookup_field": "study.site.records.state",
+                        "lookup": {"status": "MISSING_CATALOG", "options": []},
+                    }],
+                )
+            return result
+
+    client = MissingReference(analyzed=True)
+    client.state["questions"][0].update(answer="At the first visit", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+    delayed = []
+    monkeypatch.setattr(flow.ui, "timer", lambda _, callback, **kw: delayed.append(callback))
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                if saved_sql:
+                    assert "Drafting paused." not in tree.text
+                    assert "The SQL draft is saved." in tree.text
+                    # Load the actual saved-version panel after the main status renders.
+                    await delayed.pop()()
+                    assert "Could not load SQL versions" not in tree.text
+                    assert "No SQL was drafted" not in tree.text
+                    assert "SELECT 1 AS item" in tree.text
+                    assert "The saved SQL is available for review." in tree.text
+                else:
+                    assert "Drafting paused. Check the source details below." in tree.text
+                assert "Analysis stopped." not in tree.text
+                assert "Continue drafting SQL" not in tree.button_labels()
+        assert client.state["questions"][0]["answer"] == "At the first visit"
+        assert not any(m in {"intake_update", "prepare_intake", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_restores_request_and_shared_answer_across_audience_views(render, monkeypatch):
     client = IntakeClient(analyzed=True)
     tree, restore = setup(render, monkeypatch, client)
@@ -202,11 +271,16 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
     class LocalConfirmation(IntakeClient):
         capabilities = ("local_scope_confirmation",)
         confirmed = False
+        preparing = asyncio.Event()
+        resume = asyncio.Event()
 
         def view(self):
             return {**super().view(), "confirmed": self.confirmed}
 
         async def request(self, method, params=None, **kwargs):
+            if method == "prepare_intake":
+                self.preparing.set()
+                await self.resume.wait()
             if method == "confirm_contract":
                 assert self.prepared and params["contract_sha256"] == self.view()["contract_sha256"]
                 self.confirmed = True
@@ -215,6 +289,14 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
 
     client = LocalConfirmation(analyzed=True)
     client.state["questions"][0].update(answer="Use the admission date.", status="answered")
+    checks = [
+        {"text": "Check local codes.", "kind": "source", "scope_field": "variables"},
+        {"text": "Verify the roster file.", "kind": "input", "scope_field": "cohort"},
+        {"text": "Verify release permission.", "kind": "access", "scope_field": "deliverables"},
+    ]
+    client.state["summary"].update(
+        verification_tasks=checks, implementation_notes=[c["text"] for c in checks]
+    )
     tree, restore = setup(render, monkeypatch, client)
 
     async def check():
@@ -222,21 +304,33 @@ def test_confirm_only_preserves_saved_answers_and_reopens_at_sql_author(render, 
         with tree.client:
             await restore()
             assert "Saved clarification answers" in tree.text
+            for item in checks:
+                assert item["text"] in tree.text
+            assert "Keep selected checks for SQL" not in tree.button_labels()
             monkeypatch.setattr(
                 flow, "configured_cap", lambda: pytest.fail("Paid policy used for confirmation")
             )
             press(tree, "Confirm scope only")
+            await asyncio.wait_for(client.preparing.wait(), timeout=2)
+            assert "Checking your saved answers and preparing the scope." in tree.text
+            press(tree, "Confirm scope only")
+            await asyncio.sleep(0)
+            client.resume.set()
             await asyncio.sleep(0)
             await restore()
             assert "Start SQL author" in tree.button_labels()
             assert "Confirm scope only" not in tree.button_labels()
             assert not any(f._props.get("label") == "Your answer" for f in tree.of_type("Textarea"))
             assert "Scope confirmed and ready for the SQL author." in tree.text
+            for item in checks:
+                assert item["text"] in tree.text
+            assert "Confirmation does not authorize a data release." in tree.text
         assert client.state["questions"][0]["answer"] == "Use the admission date."
         assert [p["action"] for m, p in client.calls if m == "prepare_intake"] == ["build"]
         assert sum(m == "confirm_contract" for m, _ in client.calls) == 1
         assert not any(m in {"probe_run", "authorize_run", "start_run"} or
-                       (m == "intake_update" and p["action"] == "answer") for m, p in client.calls)
+                       (m == "intake_update" and p["action"] in {"answer", "scope"})
+                       for m, p in client.calls)
 
     asyncio.run(check())
 
@@ -320,6 +414,47 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("repaired", [False, True])
+def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch, repaired):
+    class OriginalClient(IntakeClient):
+        capabilities = ("rebuild_original_sql", "rebuild_current_package", "local_scope_confirmation")
+
+        def view(self):
+            return {**super().view(), "confirmed": True,
+                    "artifact": {"artifact_id": "result", "sha256": "a" * 64}}
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(packages=[{"package_sha256": "f" * 64}], execution_status="FAILED")
+                if repaired:
+                    result["packages"].append({"package_sha256": "e" * 64,
+                                               "package": {"cohort": {"sql": "SELECT 1"}}})
+            return result
+
+    client = OriginalClient(analyzed=True)
+    client.state["confirmed"] = {"snapshot_sha256": "b" * 64}
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    monkeypatch.setattr(flow, "render_result", lambda *args: None)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert "Continue saved review" in tree.button_labels()
+            press(tree, "Prepare a new draft from the current SQL" if repaired else "Prepare a new draft from V1")
+            await asyncio.sleep(0)
+            await restore()
+            assert "Start SQL author" in tree.button_labels()
+        assert [p["saved_sql"] for m, p in client.calls if m == "prepare_intake"] == [
+            {"revision": 0, "sha256": "a" * 64}]
+        assert not any(m in {"intake_update", "save_sql_revision", "probe_run", "authorize_run",
+                             "start_run", "resume_run"} for m, _ in client.calls)
+        assert client.state["questions"][0]["answer"] == "At admission"
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("verified", [True, False])
 @pytest.mark.parametrize("draft_interrupted", [True, False])
 def test_saved_sql_continues_only_from_verified_checkpoint(
@@ -392,6 +527,141 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                 else:
                     assert "Open saved SQL and study decisions to review the draft" in tree.text
                 assert not any(m == "resume_run" for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
+def test_continue_refreshes_a_receipt_that_arrived_while_the_page_was_open(render, monkeypatch):
+    class NewCharge(IntakeClient):
+        pending = None
+
+        def view(self):
+            return {**super().view(), "execution_status": "FAILED",
+                    "pending_review_receipt": self.pending}
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "prepare_resume":
+                self.calls.append((method, params))
+                self.pending = {"phase": "review-part-3", "charge_pico": 2340000000000}
+                return {"can_resume": False, "code": "REVIEW_RECEIPT_PENDING",
+                        "pending_review_receipt": self.pending}
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            item = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                item.update(execution_status="FAILED", scope_confirmation_required=False,
+                            packages=[{"sql": "SELECT 1"}])
+            return item
+
+    client = NewCharge(analyzed=True)
+    monkeypatch.setattr(flow, "render_result", lambda *args: flow.ui.label("Saved SQL"))
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            press(tree, "Continue saved review")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert "SQL review paused at group 3" in tree.text
+            assert "$2.34 USD is reserved" in tree.text
+            assert "Continue saved review" not in tree.button_labels()
+            assert "Check saved receipt" in tree.button_labels()
+            assert not any(method == "resume_run" for method, _ in client.calls)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("state, message", [
+    ("absent", "No response was saved"),
+    ("partial", "saved response is incomplete"),
+    ("unverified", "could not be verified"),
+    ("usage_verified", "verified usage"),
+])
+def test_review_receipt_message_only_displays_safe_receipt_details(state, message):
+    info = {"status": state, "sent_at": "2026-11-30T10:00:00.000Z",
+            "request_ref": "f" * 16, "body": "private notes", "sql": "SELECT private_id"}
+    text = flow.review_receipt_message({"receipt_check": info})
+    assert message in text and "No new request was sent" in text
+    assert "2026-11-30 10:00:00 UTC" in text and "Reference " + "f" * 16 in text
+    assert "private" not in text
+    info.update(request_ref="private field", sent_at="private notes")
+    assert "private" not in flow.review_receipt_message({"receipt_check": info})
+    assert "No verified receipt" in flow.review_receipt_message({})
+
+
+@pytest.mark.parametrize("later_attempt", [False, True])
+def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
+        render, monkeypatch, later_attempt):
+    class PendingReview(IntakeClient):
+        def view(self):
+            view = {**super().view(), "execution_status": "FAILED"}
+            if later_attempt:
+                view["pending_review_receipt"] = {
+                    "phase": "review-part-2", "charge_pico": 5955424200000}
+            return view
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "prepare_resume":
+                self.calls.append((method, params))
+                return {"can_resume": False, "code": "REVIEW_RECEIPT_PENDING",
+                        "receipt_check": {"status": "partial" if later_attempt else "absent",
+                                          "request_ref": "abcdef0123456789"}}
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(
+                    execution_status="FAILED", packages=[{"sql": "SELECT study_id FROM roster"}],
+                    ledger=[] if later_attempt else [{
+                        "phase": "review-part-2", "charge_pico": 5955424200000,
+                        "charge_basis": "full_reservation_uncertain"}],
+                    scope_confirmation_required=False,
+                )
+            return result
+
+    client = PendingReview(analyzed=True)
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    late_callbacks = []
+
+    def render_late(result, _run_id, _reference, _actions, updated):
+        flow.ui.label(result["packages"][0]["sql"])
+        late_callbacks.append(updated)
+
+    monkeypatch.setattr(flow, "render_result", render_late)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                assert "SQL review paused at group 2" in tree.text
+                assert "$5.96 USD is reserved" in tree.text
+                if later_attempt:
+                    assert "original draft is out of date" in tree.text
+                assert "SELECT study_id FROM roster" in tree.text
+                assert "Continue saved review" not in tree.button_labels()
+                assert "Confirm summary and build SQL" not in tree.button_labels()
+                assert "Confirm scope only" not in tree.button_labels()
+                press(tree, "Check saved receipt")
+                await asyncio.sleep(0)
+                assert "Reference abcdef0123456789" in tree.text
+                assert ("saved response is incomplete" if later_attempt
+                        else "No response was saved") in tree.text
+                # Loading the latest revision can finish after the receipt check or reopen.
+                for callback in late_callbacks:
+                    callback({"revision": 1}, None)
+                    callback({"revision": 1}, {"status": "PASS"})
+                assert "V2 is the current SQL draft" not in tree.text
+                assert "will not send it again" in tree.text
+        assert client.state["questions"][0]["answer"] == "At admission"
+        assert [m for m, _ in client.calls].count("prepare_resume") == 2
+        assert not any(m in {"resume_run", "prepare_intake", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
 
     asyncio.run(check())
 
@@ -632,3 +902,65 @@ def test_blocked_draft_status_explains_undeclared_category_inputs():
     assert "interrupted" in interrupted_sql_status({"stop_reason": "Transport error"})
 
 
+
+def test_completed_source_read_is_not_a_receipt_for_the_scope_call(render, monkeypatch):
+    class PendingScope(IntakeClient):
+        async def artifact(self, run_id, reference):
+            value = await super().artifact(run_id, reference)
+            if reference["artifact_id"] != "intake":
+                value.update(
+                    execution_status="FAILED", packages=[], contract={"requirements": []},
+                    quality_status="HOLD", intake_source_review={"consulted_records": ["abc"]},
+                    ledger=[{"phase": "intake", "charge_basis": "full_reservation_uncertain"}],
+                )
+                value["budget"]["uncertain_reservation_usd"] = 0.73
+            return value
+
+    client = PendingScope(analyzed=True)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        for _ in range(2):
+            tree, restore = setup(render, monkeypatch, client)
+            with tree.client:
+                await restore()
+                assert "avoid a duplicate charge" in tree.text
+                assert not any(
+                    m in {"prepare_intake", "authorize_run", "start_run"} for m, _ in client.calls
+                )
+
+    asyncio.run(check())
+
+
+def test_pending_source_receipt_persists_on_reopen_and_two_continue_clicks(render, monkeypatch):
+    class Pending(IntakeClient):
+        async def artifact(self, run_id, reference):
+            value = await super().artifact(run_id, reference)
+            if reference['artifact_id'] != 'intake':
+                value.update(execution_status='FAILED', packages=[], contract={'requirements': []},
+                             quality_status='HOLD', ledger=[{'phase': 'intake-source-decision'}])
+                value['budget']['uncertain_reservation_usd'] = 1.18
+            return value
+
+        async def request(self, method, params=None, **kwargs):
+            if method == 'prepare_intake':
+                self.calls.append((method, params))
+                raise BridgeError('SOURCE_RECEIPT_PENDING', 'Pending')
+            return await super().request(method, params, **kwargs)
+
+    client = Pending(analyzed=True)
+
+    async def check():
+        monkeypatch.setattr(core, 'loop', asyncio.get_running_loop())
+        for _ in range(2):
+            tree, restore = setup(render, monkeypatch, client)
+            with tree.client:
+                await restore()
+                assert 'charge stays reserved' in tree.text
+                press(tree, 'Continue reading sources')
+                await asyncio.sleep(0)
+                assert 'No new request was sent' in tree.text
+        assert [m for m, _ in client.calls].count('prepare_intake') == 2
+        assert not any(m in {'authorize_run', 'probe_run', 'start_run'} for m, _ in client.calls)
+
+    asyncio.run(check())

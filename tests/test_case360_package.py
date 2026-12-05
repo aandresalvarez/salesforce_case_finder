@@ -123,3 +123,67 @@ def test_first_packaged_version_is_available_for_rollback(tmp_path, monkeypatch)
     release(original)
     package.context_for(original, package.verify(original))
     assert package.installed() == [original]
+
+
+def test_update_preserves_verified_review_sources(tmp_path, monkeypatch):
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path / "private"))
+    first = tmp_path / "first"
+    old = package.install(first, release(first))
+    package.activate(old)
+    context = package.context_for(old, package.verify(old))
+    saved = json.loads(context.read_bytes())
+    source = Path(saved["resource_root"])
+    snapshot = "a" * 64
+    history = "history/development.sqlite"
+    for name, content in [(snapshot + "/index", b"snapshot"), (history, b"examples"),
+                          ("vertex_serving_route_verification.json", b"route")]:
+        f = source / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(content)
+    saved.update(source_profile=snapshot, historical_condition="history_enriched",
+                 cohort_ontology_mode="guided_v2", precedent_snapshot=history)
+    context.write_text(json.dumps(saved))
+    second = tmp_path / "second"
+    new = package.install(second, release(second, "synthetic-v2"))
+    new_context = json.loads(package.context_for(new, package.verify(new)).read_bytes())
+    for key in ("source_profile", "historical_condition", "cohort_ontology_mode",
+                "precedent_snapshot", "runs_root", "authorization_policy"):
+        assert new_context[key] == saved[key]
+    new_source = Path(new_context["resource_root"])
+    assert new_source != source
+    for name in [snapshot + "/index", history, "vertex_serving_route_verification.json"]:
+        assert (new_source / name).read_bytes() == (source / name).read_bytes()
+
+
+def test_open_repairs_context_created_by_the_222_zip_installer(tmp_path, monkeypatch):
+    from casefinder.case360 import preferences
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path / "profile"))
+    first = tmp_path / "first"
+    saved = package.install(first, release(first))
+    package.activate(saved)
+    old_context = package.context_for(saved, package.verify(saved))
+    old = json.loads(old_context.read_bytes())
+    old.update(source_profile="a" * 64, google_login_source="terminal",
+               authorization_policy={"live_enabled": True, "max_paid_usd": 20})
+    old_context.write_text(json.dumps(old))
+    source = Path(old["resource_root"]) / old["source_profile"]
+    source.mkdir(parents=True)
+    (source / "index").write_text("synthetic")
+    run = Path(old["runs_root"]) / "run-synthetic"
+    run.mkdir(parents=True)
+    (run / "preparation.json").write_text("{}")
+    second = tmp_path / "second"
+    release(second, "new")
+    location = preferences.data_root() / "installations/new"
+    location.mkdir()
+    file = location / "context.json"
+    legacy = dict(old, engine_root=str(second / "engine"), resource_root=str(location / "resources"),
+                  runs_root=str(location / "runs"), source_profile=None)
+    legacy.pop("google_login_source")
+    file.write_text(json.dumps(legacy))
+    new = package.context_for(second, package.verify(second))
+    repaired = json.loads(new.read_bytes())
+    assert repaired["runs_root"] == old["runs_root"]
+    assert repaired["google_login_source"] == "terminal"
+    assert (Path(repaired["resource_root"]) / repaired["source_profile"] / "index").read_text() == "synthetic"
+    assert package.context_for(second, package.verify(second)).read_bytes() == new.read_bytes()

@@ -3,14 +3,135 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 
 from nicegui import ui
 
 from ..case360 import session
-from .case360_details import render_json
+from .case360_details import render_json, review_receipt_message
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
+
+
+async def _installed_references(client, run_id: str, pins: dict) -> dict:
+    """Read consistent pages for this exact saved request. Discard incomplete results."""
+    sources: list[dict] = []
+    header = None
+    comparison = None
+    while True:
+        page = await client.request("check_saved_references", {**pins, "offset": len(sources)},
+                                    run_id=run_id)
+        invalid = ValueError("The installed reference check could not be verified.")
+        if (not isinstance(page, dict) or page.get("schema") != "case360_installed_references/1"
+                or any(page.get(k) != value for k, value in pins.items())
+                or page.get("remote_calls") != 0 or page.get("review_changed") is not False
+                or page.get("status") != "EXAMPLES_ONLY" or page.get("offset") != len(sources)
+                or type(page.get("total")) is not int or not 0 <= page["total"] <= 384
+                or not isinstance(page.get("sources"), list)
+                or type(page.get("has_examples")) is not bool
+                or not isinstance(page.get("imported_at"), str)
+                or not re.fullmatch("[0-9a-f]{64}", str(page.get("source_map_sha256")))
+                or (page.get("saved_snapshot") is not None
+                    and not re.fullmatch("[0-9a-f]{64}", str(page["saved_snapshot"])))):
+            raise invalid
+        details = {k: page.get(k) for k in ("total", "has_examples", "saved_snapshot",
+                                            "source_map_sha256", "imported_at", "catalog_centers")}
+        if header is not None and details != header:
+            raise invalid
+        if "synthetic_comparison" in page:
+            if header is not None or not isinstance(page["synthetic_comparison"], dict):
+                raise invalid
+            comparison = page["synthetic_comparison"]
+        header = details
+        if (not page["sources"] and page["total"]) or (page["total"] and not page["has_examples"]):
+            raise invalid
+        sources.extend(page["sources"])
+        if len(sources) == page["total"] and page.get("next_offset") is None:
+            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison}
+        if len(sources) >= page["total"] or page.get("next_offset") != len(sources):
+            raise invalid
+
+
+def _offer_reference_check(client, run_id: str, view: dict, package: dict | None = None) -> None:
+    """Keep current evidence separate from what was known when the SQL was written."""
+    pins = {"contract_sha256": view.get("contract_sha256"),
+            "artifact_sha256": (view.get("artifact") or {}).get("sha256"),
+            "snapshot_sha256": view.get("reference_snapshot")}
+    if ("check_saved_references" not in getattr(client, "capabilities", ())
+            or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+                       for v in pins.values())):
+        return
+    busy = False
+
+    async def refresh_references() -> None:
+        nonlocal busy
+        if busy or button.is_deleted:
+            return
+        busy = True
+        button.disable()
+        references.clear()
+        message.text = "Checking the installed code references against your saved requirements…"
+        try:
+            result = await _installed_references(client, run_id, pins)
+            if button.is_deleted:
+                return
+            saved, current = result["saved_snapshot"], pins["snapshot_sha256"]
+            if not result["has_examples"]:
+                message.text = "The installed resources contain no code examples."
+            elif not result["sources"]:
+                message.text = "No installed code examples matched the saved requirements."
+            else:
+                message.text = "These references are for comparison. The saved review is unchanged."
+            from .case360_conversation import render_code_leads
+            from .case360_result import (
+                _dictionary_pairs, _event_dates, render_dictionary_pairs, render_event_dates,
+            )
+
+            with references:
+                ui.label("Installed references · " + result["imported_at"][:10] + " · "
+                         + current[:12]).classes("text-sm")
+                if saved == current:
+                    ui.label("The saved request used this same snapshot.")
+                elif saved:
+                    ui.label("The saved request used a different snapshot · " + saved[:12])
+                else:
+                    ui.label("The saved request had no imported snapshot.")
+                if render_code_leads([result]) != result["total"]:
+                    raise ValueError("Incomplete reference evidence.")
+                comparison = result["synthetic_comparison"]
+                if comparison is not None:
+                    pairs = _dictionary_pairs(comparison, package)
+                    dates = _event_dates(comparison, package)
+                    if (not (pairs or dates) or not comparison.get("package_sha256")
+                            or pairs != comparison.get("dictionary_pairs", [])
+                            or dates != comparison.get("event_dates", [])):
+                        ui.label("The synthetic comparison could not be verified for this draft.")
+                    else:
+                        render_event_dates(dates)
+                        render_dictionary_pairs(pairs)
+                elif package:
+                    ui.label("No verified pair of synthetic examples is available for this draft.")
+        except ERRORS as exc:
+            if not button.is_deleted:
+                references.clear()
+                message.text = (
+                    "Wait for the active request to finish, then try again."
+                    if getattr(exc, "code", None) == "RUN_BUSY" else
+                    "Could not verify the saved request and installed references. "
+                    "Reopen the request and check the installed resources. Saved work is unchanged."
+                )
+        finally:
+            busy = False
+            if not button.is_deleted:
+                button.enable()
+
+    button = ui.button("Check installed code references", on_click=refresh_references)
+    button.props("flat no-caps")
+    message = ui.label("Compare local sources and test available synthetic examples. "
+                       "This leaves the SQL unchanged and sends no model request.")
+    message.classes("text-sm")
+    references = ui.column().classes("w-full")
 
 
 def render_history(on_clear: Callable[[], None] | None = None) -> None:
@@ -58,6 +179,11 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             with panel:
                 if not view.get("sql_revisions_artifact"):
                     ui.label(f"Execution: {view['execution_status']}")
+                latest_review = next((item for item in reversed(view.get("progress", []))
+                                      if item.get("kind") == "review_progress"), None)
+                if latest_review:
+                    from .case360_conversation import progress_text
+                    ui.label("Last saved review step · " + progress_text(latest_review))
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
                 if result and view.get("conversation"):
@@ -69,16 +195,26 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
 
                     ui.button("Open conversation", on_click=open_conversation)
                 if result:
+                    from .case360_conversation import render_saved_code_leads
                     from .case360_page import render_preparation, render_result
 
-                    if "execution_status" in result:
+                    render_saved_code_leads(result)
+                    versions = result.get("packages") or []
+                    _offer_reference_check(c, run_id, view, versions[-1] if versions else None)
+                    if view.get("draft_available") and result.get("packages") and (
+                        result.get("execution_status") == "RUNNING"
+                        or view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}
+                    ):
+                        from .case360_result import render_first_draft
+                        render_first_draft(result)
+                    elif "execution_status" in result:
                         render_result(result, run_id, view["artifact"])
                     else:
                         render_json(result, "case360-saved-request.json")
                         if view["mode"] == "request" and not view.get("conversation"):
                             with ui.expansion("Edit as a new revision"):
                                 render_preparation(previous_run=run_id, draft=result["contract"])
-                if (view["mode"] == "request"
+                if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
                     ui.button("Check saved checkpoint", on_click=lambda: inspect_checkpoint(run_id))
         except ERRORS as error:
@@ -89,6 +225,10 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             proof = await session.client().request("prepare_resume", run_id=run_id)
             with panel:
                 if not proof.get("can_resume"):
+                    if proof.get("code") == "REVIEW_RECEIPT_PENDING":
+                        ui.label("SQL review paused. The reservation is retained.")
+                        ui.label(review_receipt_message(proof))
+                        return
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return

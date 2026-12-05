@@ -31,15 +31,19 @@ async def bind_csv(client, run_id, data, params):
     return await client.request("bind_study_list", {**params, "sha256": fingerprint}, run_id=run_id)
 
 
+def accepts_study_list(sql: str) -> bool:
+    return bool(re.search(
+        r"\bunnest\s*\(\s*(?:\[|array\s*<\s*struct\s*<|@case360_study_rows\b)",
+        sql, re.IGNORECASE,
+    ))
+
+
 def render_study_list(client, run_id, reference, parent, record, last_revision, reload):
     if not parent or "study_lists" not in getattr(client, "capabilities", ()):
         return
     if record and not record.get("study_input"):
         return
-    if not record and not re.search(
-        r"\bunnest\s*\(\s*(?:\[|@case360_study_rows\b)",
-        parent["package"]["cohort"]["sql"], re.IGNORECASE,
-    ):
+    if not record and not accepts_study_list(parent["package"]["cohort"]["sql"]):
         return
     revision = record["revision"] if record else 0
     params = {
@@ -50,9 +54,9 @@ def render_study_list(client, run_id, reference, parent, record, last_revision, 
     }
     with ui.expansion("Study list", value=True).classes("w-full"):
         ui.label(
-            "Select another CSV with the same columns to change the input for this SQL."
+            "Choose another comma-separated file with the same columns. The SQL stays unchanged."
             if record
-            else "Select the original CSV to make a reusable version of this query."
+            else "Choose the original comma-separated file to create a reusable version. The original SQL is preserved."
         )
         status = ui.label("").props("role=status aria-live=polite")
 
@@ -66,11 +70,11 @@ def render_study_list(client, run_id, reference, parent, record, last_revision, 
                 picker.enable()
 
         picker = ui.upload(
-            label="Choose study list CSV",
+            label="Choose study list (.csv or .txt)",
             on_upload=upload,
             auto_upload=True,
             max_file_size=20 * 1024 * 1024,
-        ).props('accept=".csv" flat bordered')
+        ).props('accept=".csv,.txt" flat bordered')
         if record:
 
             async def current():

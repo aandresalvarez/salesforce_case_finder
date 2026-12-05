@@ -56,6 +56,42 @@ def fake(tmp_path: Path, operation: str) -> Client:
     return Client(FakeRuntime(script))
 
 
+def test_known_pre_reference_worker_can_open_history_but_cannot_claim_new_method(tmp_path):
+    from copy import deepcopy
+
+    from casefinder.case360.client import PRE_REFERENCE_SCHEMA_HASH
+    from casefinder.case360.models import SCHEMA
+
+    schema = deepcopy(SCHEMA)
+    method = "check_saved_references"
+    assert schema["$defs"]["command"]["oneOf"].pop()["properties"]["method"]["const"] == method
+    old = hashlib.sha256((json.dumps(schema, indent=2) + "\n").encode()).hexdigest()
+    assert old == PRE_REFERENCE_SCHEMA_HASH
+
+    async def check():
+        for claims in (False, True):
+            client = fake(tmp_path, "result={'ready':True}")
+            script = tmp_path / "fake_worker.py"
+            content = script.read_text().replace(SCHEMA_HASH, old)
+            if claims:
+                content = content.replace("'protocol':P,'schema_sha256':S",
+                                          f"'protocol':P,'schema_sha256':S,'capabilities':['{method}']")
+            script.write_text(content)
+            try:
+                if claims:
+                    with pytest.raises(BridgeError) as err:
+                        await client.open()
+                    assert err.value.code == "PROTOCOL_INCOMPATIBLE"
+                else:
+                    assert (await client.request("health"))["ready"]
+                    with pytest.raises(BridgeError) as err:
+                        await client.request(method)
+                    assert err.value.code == "METHOD_UNAVAILABLE"
+            finally:
+                await client.close()
+    asyncio.run(check())
+
+
 def test_partial_utf8_and_abundant_stderr_do_not_block(tmp_path):
     async def check():
         client = fake(tmp_path, "sys.stderr.write('synthetic diagnostic\\n'*100000)\n"

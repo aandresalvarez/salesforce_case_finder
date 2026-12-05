@@ -17,6 +17,9 @@ from .runtime import Runtime
 PROTOCOL = "case360.desktop/1"
 MAX_LINE = 256 * 1024
 SCHEMA_HASH = hashlib.sha256(Path(__file__).with_name("protocol.json").read_bytes()).hexdigest()
+# Exact predecessor, whose only difference is the absent optional reference check.
+# The protocol tests reconstruct and hash that subset from the current schema.
+PRE_REFERENCE_SCHEMA_HASH = "ca101a6e0af90c65657b7f773db8f84f005b8bf35841069fa096c221a4e52582"
 
 
 class BridgeError(RuntimeError):
@@ -59,10 +62,15 @@ class Client:
             self._tasks = [asyncio.create_task(self._read()), asyncio.create_task(self._drain())]
             try:
                 hello = await self._exchange("hello", {}, None, uuid.uuid4().hex)
-                if (hello.get("protocol") != PROTOCOL or hello.get("schema_sha256") != SCHEMA_HASH
+                schema = hello.get("schema_sha256")
+                capabilities = frozenset(hello.get("capabilities", []))
+                if (hello.get("protocol") != PROTOCOL
+                        or schema not in (SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH)
+                        or (schema == PRE_REFERENCE_SCHEMA_HASH
+                            and "check_saved_references" in capabilities)
                         or hello.get("max_line_bytes") != MAX_LINE):
                     raise BridgeError("PROTOCOL_INCOMPATIBLE", "Install matching beta components.")
-                self.capabilities = frozenset(hello.get("capabilities", []))
+                self.capabilities = capabilities
                 self._ready = True
             except BaseException:
                 await self.close()
@@ -77,6 +85,8 @@ class Client:
         }:
             raise BridgeError("CLOSING", "Return to the app before starting another action.")
         await self.open()
+        if method == "check_saved_references" and method not in self.capabilities:
+            raise BridgeError("METHOD_UNAVAILABLE", "This beta has no installed code references.")
         return await self._exchange(method, params or {}, run_id, request_id or uuid.uuid4().hex)
 
     async def _exchange(self, method, params, run_id, request_id) -> dict[str, Any]:

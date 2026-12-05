@@ -369,6 +369,32 @@ async def sign_in(email: str, context_file: Path) -> None:
             _login_process = None
 
 
+def pilot_model(context: dict, settings: dict) -> str | None:
+    """Only an explicit selection in the private package may set a fresh model profile."""
+    root = bundle_root()
+    name = "vertex_serving_route_verification.json"
+    if not root:
+        return None
+    original = root / "pilot-resources" / name
+    if not original.is_file():
+        raise SetupError("The pilot is missing its model routing record.")
+    data = original.read_bytes()
+    proof = json.loads(data)
+    if "pilot_model_profile" not in proof:
+        return None
+    stored = Path(context["resource_root"]) / name
+    if (
+        proof["pilot_model_profile"] != "neon_xhigh"
+        or proof.get("status") != "verified"
+        or not isinstance(proof.get("models"), list)
+        or not {"gemini-4-neon", "gemini-4-argon"}.issubset(proof["models"])
+        or hashlib.sha256(data).hexdigest() != settings["route_sha256"]
+        or not stored.is_file() or stored.resolve() != stored or stored.read_bytes() != data
+    ):
+        raise SetupError("The pilot model and installed routing record do not match. Check the private update.")
+    return "neon_xhigh"
+
+
 def save_budget(context_file: Path, cap: float) -> None:
     context = json.loads(context_file.read_text())
     settings = pilot()
@@ -380,6 +406,7 @@ def save_budget(context_file: Path, cap: float) -> None:
         context["google_account"],
         cap,
         settings["route_sha256"],
+        model_profile=pilot_model(context, settings) if cap else None,
     )
 
 
