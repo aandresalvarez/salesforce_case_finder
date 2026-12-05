@@ -291,7 +291,13 @@ def render(*, run_id: str | None = None) -> None:
                 else "document"
             )
             await controller().upload(event.name, data, text=request.value or "", kind=kind)
-            status.text = "Attachment saved. Select Analyze request for the AI to review it."
+            latest = controller().state.get("sources", [])[-1:]
+            status.text = (
+                "Study list saved locally. The agent will see the column names and types. "
+                "Select Analyze request to review the scope."
+                if latest and latest[0].get("local_study_list")
+                else "Attachment saved. Select Analyze request for the AI to review it."
+            )
             redraw()
         except ERRORS as error:
             failure(error)
@@ -483,6 +489,8 @@ def render(*, run_id: str | None = None) -> None:
                         source_status = (
                             "Excluded from analysis"
                             if source["disposition"] == "excluded"
+                            else "Study list · rows stay local · only column details and row count go to the agent"
+                            if source.get("local_study_list")
                             else "No readable text — add a transcription or readable copy"
                             if not source.get("transcription") and not source.get("segments")
                             else "Included in confirmed scope"
@@ -784,6 +792,14 @@ def render(*, run_id: str | None = None) -> None:
             if summary:
                 with ui.column().classes("c360-card"):
                     ui.label("Confirm the research scope").classes("c360-card-title")
+                    if state.get("unbound_roster_rule"):
+                        ui.label("Study list needed for verification").classes("font-medium text-amber-900")
+                        ui.label(state["unbound_roster_rule"]).classes("c360-detail-note")
+                        ui.label(
+                            "Use Attach files to add the study CSV with its matching identifiers and dates. "
+                            "Without it the author can plan a parameter, but cannot verify the roster or its links. "
+                            "Keep the original responses when reviewing the updated scope."
+                        ).classes("text-amber-800")
                     required = sum(
                         q.get("status") == "pending" and bool(q.get("blocking"))
                         for q in state.get("questions", [])

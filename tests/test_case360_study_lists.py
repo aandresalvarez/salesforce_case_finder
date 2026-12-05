@@ -4,7 +4,13 @@ import hashlib
 
 import pytest
 
-from casefinder.ui.case360_study_lists import bind_csv
+from casefinder.ui.case360_study_lists import accepts_study_list, bind_csv
+
+
+def test_show_version_action_for_typed_inputs_and_the_declared_parameter():
+    assert accepts_study_list("FROM UNNEST(ARRAY<STRUCT<station_id STRING>>[('001')])")
+    assert accepts_study_list("FROM UNNEST(@case360_study_rows)")
+    assert not accepts_study_list("WHERE code IN UNNEST(@valid_codes)")
 
 
 def test_category_parameters_do_not_prompt_for_a_study_roster():
