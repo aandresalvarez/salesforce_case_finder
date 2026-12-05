@@ -25,12 +25,14 @@ def test_revisions_are_bound_to_the_original_result():
 
 
 def test_version_switch_keeps_one_study_choice_and_saves_it_for_the_active_list(
-    render, monkeypatch,
+    render, monkeypatch, tmp_path,
 ):
     import asyncio
+    from types import SimpleNamespace
 
     from nicegui import core
 
+    from casefinder.ui import case360_conversation as conversation
     from casefinder.ui import case360_sql_revisions as panel
 
     history, result, ref = fixture()
@@ -40,6 +42,13 @@ def test_version_switch_keeps_one_study_choice_and_saves_it_for_the_active_list(
     options = ["Count both kinds of workshops.", "Only count in-person workshops."]
     saved = []
     loads = []
+    visits = []
+    monkeypatch.setattr(conversation.preferences, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(conversation, "discover", lambda: SimpleNamespace(runs_root=tmp_path))
+    monkeypatch.setattr(
+        panel.ui.navigate, "to", lambda url: visits.append((url, conversation.active_request()))
+    )
+    conversation.active_request("run-other", save=True)
 
     class Bridge:
         capabilities = ("review_membership",)
@@ -89,8 +98,27 @@ def test_version_switch_keeps_one_study_choice_and_saves_it_for_the_active_list(
             assert options[0] in tree.text and question not in tree.text
             assert "Continue with the SQL author" in tree.text
             assert not tree.of_type("Radio")
+            assert conversation.active_request() == "run-other"
+            tree.press(next(b for b in tree.buttons() if b.text == "Continue with the SQL author"))
+            assert visits == [("/case360", "run-test")]
 
     asyncio.run(check())
+
+
+def test_failed_history_selection_never_opens_another_request(monkeypatch):
+    from casefinder.ui import case360_conversation as conversation
+
+    def fail(*args, **kwargs):
+        raise OSError("not writable")
+
+    visits = []
+    warnings = []
+    monkeypatch.setattr(conversation, "active_request", fail)
+    monkeypatch.setattr(conversation.ui.navigate, "to", visits.append)
+    monkeypatch.setattr(conversation.ui, "notify", lambda text, **kw: warnings.append(text))
+    conversation.open_saved_request("run-recent")
+    assert not visits
+    assert warnings and "saved request" in warnings[0]
 
 
 @pytest.mark.parametrize("change", [{"sql": "changed"}, {"inherited_validation": True},

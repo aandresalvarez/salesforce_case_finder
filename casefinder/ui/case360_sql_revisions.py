@@ -339,7 +339,11 @@ def render_versions(
                 if not records and last_package:
                     render_count_preview(check, last_package, reference)
                 if check["status"] == "author_ready":
-                    ui.link("Continue with the SQL author", "/case360")
+                    from .case360_conversation import open_saved_request
+
+                    ui.button(
+                        "Continue with the SQL author", on_click=lambda: open_saved_request(run_id)
+                    ).props("unelevated no-caps")
 
         with host:
             last_package = next(reversed(result.get("packages", [])), None)

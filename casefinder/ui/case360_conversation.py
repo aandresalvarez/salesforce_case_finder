@@ -64,6 +64,19 @@ def active_request(value: str | None = None, *, save: bool = False) -> str | Non
     return None
 
 
+def open_saved_request(run_id: str) -> None:
+    """Choose the request the analyst is viewing before leaving the history page."""
+    try:
+        active_request(run_id, save=True)
+    except ERRORS:
+        ui.notify(
+            "Could not open this saved request. Your saved work is unchanged. Try again.",
+            type="negative",
+        )
+        return
+    ui.navigate.to("/case360")
+
+
 def progress_text(item: dict) -> str:
     kind = item.get("kind")
     if kind == "review_progress":
