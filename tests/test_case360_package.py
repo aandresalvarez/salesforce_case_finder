@@ -177,13 +177,20 @@ def test_open_repairs_context_created_by_the_222_zip_installer(tmp_path, monkeyp
     location = preferences.data_root() / "installations/new"
     location.mkdir()
     file = location / "context.json"
-    legacy = dict(old, engine_root=str(second / "engine"), resource_root=str(location / "resources"),
-                  runs_root=str(location / "runs"), source_profile=None)
+    legacy = dict(
+        old,
+        engine_root=str(second / "engine"),
+        resource_root=str(location / "resources"),
+        runs_root=str(location / "runs"),
+        source_profile=None,
+    )
     legacy.pop("google_login_source")
     file.write_text(json.dumps(legacy))
     new = package.context_for(second, package.verify(second))
     repaired = json.loads(new.read_bytes())
     assert repaired["runs_root"] == old["runs_root"]
     assert repaired["google_login_source"] == "terminal"
-    assert (Path(repaired["resource_root"]) / repaired["source_profile"] / "index").read_text() == "synthetic"
+    assert (
+        Path(repaired["resource_root"]) / repaired["source_profile"] / "index"
+    ).read_text() == "synthetic"
     assert package.context_for(second, package.verify(second)).read_bytes() == new.read_bytes()

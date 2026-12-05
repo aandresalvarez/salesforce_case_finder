@@ -60,7 +60,9 @@ ERROR_TEXT = {
     "DECISION_REVIEW_REQUIRED": "Accept or reject each proposed meeting decision first.",
     "SCOPE_UNAVAILABLE": "Analyze the updated sources before confirming the scope.",
     "SCOPE_ASSUMPTIONS_REQUIRE_EDIT": "Resolve the remaining assumptions in the scope summary.",
-    "SCOPE_INCOMPLETE": "Review the missing study details in Confirm scope. Your answers are saved.",
+    "SCOPE_INCOMPLETE": (
+        "Review the missing study details in Confirm scope. Your answers are saved."
+    ),
     "CONVERSATION_ALREADY_CONTINUED": (
         "A newer revision already continues this request. Open it from history."
     ),
@@ -75,13 +77,19 @@ def intake_failure_message(error: Exception) -> str:
         # Map known scope diagnostics only. An arbitrary runtime message may
         # contain sensitive source text or internal details.
         message = str(error)
-        if message == "Review the age reference against the study eligibility and requested output.":
+        if (
+            message
+            == "Review the age reference against the study eligibility and requested output."
+        ):
             return (
                 "Check Age reference. The study uses age for eligibility or reporting. "
                 "Specify when to measure age, or resolve the conflicting study instructions."
             )
         for key, label in SCOPE_LABELS.items():
-            if message == f"Review the {key.replace('_', ' ')} field before confirming the study scope.":
+            if (
+                message
+                == f"Review the {key.replace('_', ' ')} field before confirming the study scope."
+            ):
                 return f"Check {label} in Confirm scope. Describe the study rule for this field."
     return ERROR_TEXT.get(code, str(error))
 
@@ -496,7 +504,10 @@ def render(*, run_id: str | None = None) -> None:
                         source_status = (
                             "Excluded from analysis"
                             if source["disposition"] == "excluded"
-                            else "Study list · rows stay local · only column details and row count go to the agent"
+                            else (
+                                "Study list · rows stay local · only column details "
+                                "and row count go to the agent"
+                            )
                             if source.get("local_study_list")
                             else "No readable text — add a transcription or readable copy"
                             if not source.get("transcription") and not source.get("segments")
@@ -800,11 +811,14 @@ def render(*, run_id: str | None = None) -> None:
                 with ui.column().classes("c360-card"):
                     ui.label("Confirm the research scope").classes("c360-card-title")
                     if state.get("unbound_roster_rule"):
-                        ui.label("Study list needed for verification").classes("font-medium text-amber-900")
+                        ui.label("Study list needed for verification").classes(
+                            "font-medium text-amber-900"
+                        )
                         ui.label(state["unbound_roster_rule"]).classes("c360-detail-note")
                         ui.label(
-                            "Use Attach files to add the study CSV with its matching identifiers and dates. "
-                            "Without it the author can plan a parameter, but cannot verify the roster or its links. "
+                            "Use Attach files to add the study CSV with its matching "
+                            "identifiers and dates. Without it the author can plan a "
+                            "parameter, but cannot verify the roster or its links. "
                             "Keep the original responses when reviewing the updated scope."
                         ).classes("text-amber-800")
                     required = sum(

@@ -32,7 +32,9 @@ def test_scope_failure_identifies_the_field_without_surfacing_private_content():
         return flow.intake_failure_message(BridgeError("SCOPE_INCOMPLETE", text))
 
     for key, label in SCOPE_LABELS.items():
-        assert label in diagnostic(f"Review the {key.replace('_', ' ')} field before confirming the study scope.")
+        assert label in diagnostic(
+            f"Review the {key.replace('_', ' ')} field before confirming the study scope."
+        )
     assert "when to measure age" in diagnostic(
         "Review the age reference against the study eligibility and requested output."
     )
@@ -433,7 +435,11 @@ def test_prepare_latest_saved_sql_reuses_confirmed_answers_without_a_provider(
 @pytest.mark.parametrize("repaired", [False, True])
 def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monkeypatch, repaired):
     class OriginalClient(IntakeClient):
-        capabilities = ("rebuild_original_sql", "rebuild_current_package", "local_scope_confirmation")
+        capabilities = (
+            "rebuild_original_sql",
+            "rebuild_current_package",
+            "local_scope_confirmation",
+        )
 
         def view(self):
             return {**super().view(), "confirmed": True,
@@ -459,7 +465,12 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
         with tree.client:
             await restore()
             assert "Continue saved review" in tree.button_labels()
-            press(tree, "Prepare a new draft from the current SQL" if repaired else "Prepare a new draft from V1")
+            press(
+                tree,
+                "Prepare a new draft from the current SQL"
+                if repaired
+                else "Prepare a new draft from V1",
+            )
             await asyncio.sleep(0)
             await restore()
             assert "Start SQL author" in tree.button_labels()

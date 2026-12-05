@@ -44,16 +44,24 @@ def _show_partial(result: dict) -> None:
     ids = partial_requirements(result)
     if not ids:
         return
-    text = {row["id"]: row.get("statement", "") for row in
-            (result.get("contract") or {}).get("requirements", []) if isinstance(row, dict) and row.get("id")}
+    text = {
+        row["id"]: row.get("statement", "")
+        for row in (result.get("contract") or {}).get("requirements", [])
+        if isinstance(row, dict) and row.get("id")
+    }
     with ui.column().classes("w-full gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4"):
         ui.label("Partial SQL draft · Hold").classes("font-semibold text-amber-950")
-        ui.label("Some criteria are unverified. The SQL may include the wrong people or return incorrect counts. "
-                 "A dry run checks compilation only.").classes("text-amber-950")
+        ui.label(
+            "Some criteria are unverified. The SQL may include the wrong people "
+            "or return incorrect counts. "
+            "A dry run checks compilation only."
+        ).classes("text-amber-950")
         with ui.expansion(f"Criteria to check · {len(ids)}").classes("w-full"):
             for rid in ids:
                 criterion = text.get(rid, "").split("Analyst answer: ")[-1]
-                ui.label(f"{rid} · {criterion}" if criterion else rid).classes("font-medium break-words")
+                ui.label(f"{rid} · {criterion}" if criterion else rid).classes(
+                    "font-medium break-words"
+                )
                 reasons = dict.fromkeys(
                     row["reason"] for row in result.get("unresolved_obligations") or []
                     if isinstance(row, dict) and rid in (row.get("requirement_ids") or [])
@@ -61,7 +69,10 @@ def _show_partial(result: dict) -> None:
                 )
                 for reason in reasons:
                     ui.label(reason).classes("text-sm break-words")
-            ui.label("Check Pending for source details and Evidence for the records used to build this draft.")
+            ui.label(
+                "Check Pending for source details and Evidence for the records "
+                "used to build this draft."
+            )
 
 
 def render_first_draft(result: dict) -> None:
@@ -473,21 +484,33 @@ def _event_dates(report: dict, package: dict | None) -> list[dict]:
             return []
         target, counts = item.get("delivery_id"), item.get("coverage")
         keys = item.get("requirement_ids")
-        if (not isinstance(target, str) or target not in hashes or hashes[target] != item.get("sql_sha256")
-                or not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys)
-                or not all(isinstance(item.get(k), str) and item[k] for k in ("epic_snapshot", "table"))
-                or not re.fullmatch("[0-9a-f]{64}", str(item.get("observation_sha256")))
-                or not isinstance(counts, dict) or set(counts) != tallies | {"fixtures", "rows"}
-                or not all(type(n) is int and n >= 0 for n in counts.values())
-                or counts["fixtures"] > counts["rows"] or bool(counts["fixtures"]) != bool(counts["rows"])
-                or sum(counts[k] for k in tallies) != counts["rows"]):
+        if (
+            not isinstance(target, str)
+            or target not in hashes
+            or hashes[target] != item.get("sql_sha256")
+            or not isinstance(keys, list)
+            or not keys
+            or not all(isinstance(k, str) and k for k in keys)
+            or not all(isinstance(item.get(k), str) and item[k] for k in ("epic_snapshot", "table"))
+            or not re.fullmatch("[0-9a-f]{64}", str(item.get("observation_sha256")))
+            or not isinstance(counts, dict)
+            or set(counts) != tallies | {"fixtures", "rows"}
+            or not all(type(n) is int and n >= 0 for n in counts.values())
+            or counts["fixtures"] > counts["rows"]
+            or bool(counts["fixtures"]) != bool(counts["rows"])
+            or sum(counts[k] for k in tallies) != counts["rows"]
+        ):
             return []
         a, b = item.get("planned"), item.get("alternative")
-        if not all(isinstance(field, dict) and field.get("type") in ("DATE", "DATETIME")
-                   and isinstance(field.get("column"), str)
-                   and re.fullmatch("[a-z_][a-z0-9_]{0,127}", field["column"])
-                   and isinstance(field.get("description"), str) and 0 < len(field["description"]) <= 320
-                   for field in (a, b)):
+        if not all(
+            isinstance(field, dict)
+            and field.get("type") in ("DATE", "DATETIME")
+            and isinstance(field.get("column"), str)
+            and re.fullmatch("[a-z_][a-z0-9_]{0,127}", field["column"])
+            and isinstance(field.get("description"), str)
+            and 0 < len(field["description"]) <= 320
+            for field in (a, b)
+        ):
             return []
         if a["column"] == b["column"] or a["type"] != b["type"]:
             return []
@@ -509,14 +532,22 @@ def render_event_dates(rows: list[dict]) -> None:
                 ui.label(field["column"]).classes("font-semibold break-all")
                 ui.label(field["description"]).classes("text-sm")
             ui.label(f"Synthetic tests with rows from this table · {coverage['fixtures']}")
-            ui.label(f"Rows missing a column · {coverage['missing_column']}   "
-                     f"Null date · {coverage['null_date']}   Invalid date · {coverage['invalid_date']}")
-            ui.label(f"Same day · {coverage['same_day']}   Different days · {coverage['different_days']}")
-            ui.label("Compare the study definition with the source. Test dates on opposite sides of "
-                     "a boundary and a missing date. Synthetic rows do not establish completeness in the hospital data.")
+            ui.label(
+                f"Rows missing a column · {coverage['missing_column']}   "
+                f"Null date · {coverage['null_date']}   Invalid date · {coverage['invalid_date']}"
+            )
+            ui.label(
+                f"Same day · {coverage['same_day']}   Different days · {coverage['different_days']}"
+            )
+            ui.label(
+                "Compare the study definition with the source. Test dates on opposite sides of "
+                "a boundary and a missing date. Synthetic rows do not establish "
+                "completeness in the hospital data."
+            )
             ui.label("Study requirements · " + ", ".join(item["requirement_ids"]))
-            ui.label(f"{item['table']} · Epic {item['epic_snapshot']} · SQL {item['sql_sha256'][:12]}").classes(
-                "text-sm break-all")
+            ui.label(
+                f"{item['table']} · Epic {item['epic_snapshot']} · SQL {item['sql_sha256'][:12]}"
+            ).classes("text-sm break-all")
 
 
 def render_dictionary_pairs(rows: list[dict]) -> None:

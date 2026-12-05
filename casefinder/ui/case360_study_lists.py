@@ -56,7 +56,10 @@ def render_study_list(client, run_id, reference, parent, record, last_revision, 
         ui.label(
             "Choose another comma-separated file with the same columns. The SQL stays unchanged."
             if record
-            else "Choose the original comma-separated file to create a reusable version. The original SQL is preserved."
+            else (
+                "Choose the original comma-separated file to create a reusable version. "
+                "The original SQL is preserved."
+            )
         )
         status = ui.label("").props("role=status aria-live=polite")
 

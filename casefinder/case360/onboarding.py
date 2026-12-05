@@ -391,7 +391,9 @@ def pilot_model(context: dict, settings: dict) -> str | None:
         or hashlib.sha256(data).hexdigest() != settings["route_sha256"]
         or not stored.is_file() or stored.resolve() != stored or stored.read_bytes() != data
     ):
-        raise SetupError("The pilot model and installed routing record do not match. Check the private update.")
+        raise SetupError(
+            "The pilot model and installed routing record do not match. Check the private update."
+        )
     return "neon_xhigh"
 
 

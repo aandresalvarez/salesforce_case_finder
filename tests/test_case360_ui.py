@@ -30,19 +30,41 @@ def test_completed_hold_does_not_appear_approved(render):
 def test_partial_source_warning_survives_compilation_reopen_and_an_optimistic_review(render):
     import hashlib
 
-    from casefinder.ui.case360_result import current_dry_run_status, partial_requirements, render_first_draft, render_result
+    from casefinder.ui.case360_result import (
+        current_dry_run_status,
+        partial_requirements,
+        render_first_draft,
+        render_result,
+    )
 
     sql = "WITH items AS (SELECT 1 AS id) SELECT id FROM items"
     draft = {"package": {"cohort": {"sql": sql}, "unresolved_requirements": []},
              "package_sha256": "a" * 64, "deliveries": []}
-    partial = {"schema": "case360_partial_draft/1", "status": "NEEDS_EVIDENCE", "requirement_ids": ["R2"]}
-    gap = {"kind": "required_filter", "requirement_ids": ["R2"], "reason": "Missing status code list."}
-    original = {"execution_status": "RUNNING", "quality_status": "HOLD", "packages": [draft],
-                "partial_draft": partial, "unresolved_obligations": [gap, gap], "real_provider_calls": 0,
-                "contract": {"requirements": [{"id": "R2", "statement": "Only include posted orders."}]}}
+    partial = {
+        "schema": "case360_partial_draft/1",
+        "status": "NEEDS_EVIDENCE",
+        "requirement_ids": ["R2"],
+    }
+    gap = {
+        "kind": "required_filter",
+        "requirement_ids": ["R2"],
+        "reason": "Missing status code list.",
+    }
+    original = {
+        "execution_status": "RUNNING",
+        "quality_status": "HOLD",
+        "packages": [draft],
+        "partial_draft": partial,
+        "unresolved_obligations": [gap, gap],
+        "real_provider_calls": 0,
+        "contract": {"requirements": [{"id": "R2", "statement": "Only include posted orders."}]},
+    }
     initial = render(lambda: render_first_draft(original))
     assert "Partial SQL draft · Hold" in initial.text
-    assert "Only include posted orders." in initial.text and "Missing status code list." in initial.text
+    assert (
+        "Only include posted orders." in initial.text
+        and "Missing status code list." in initial.text
+    )
     saved = {**original, "execution_status": "COMPLETED", "reviews": [{"verdict": "all_covered"}],
              "validations": [{"package_sha256": draft["package_sha256"], "cohort_check": {
                  "cohort_sha256": hashlib.sha256(sql.encode()).hexdigest(),
@@ -52,7 +74,9 @@ def test_partial_source_warning_survives_compilation_reopen_and_an_optimistic_re
     assert "Partial SQL draft · Hold" in reopened.text
     assert "A dry run checks compilation only." in reopened.text
     assert partial_requirements(saved) == ["R2"]
-    assert partial_requirements({"packages": [draft], "requirement_plan": {"partial_draft": partial}}) == ["R2"]
+    assert partial_requirements(
+        {"packages": [draft], "requirement_plan": {"partial_draft": partial}}
+    ) == ["R2"]
     assert not partial_requirements({"packages": [draft]})
 
 
@@ -185,7 +209,9 @@ def test_event_date_warning_follows_the_delivered_statement_and_test_inventory(r
     changed = {**package, "deliveries": [{**package["deliveries"][0], "sql": sql + " LIMIT 1"}]}
     assert not _event_dates(report, changed)
     for invalid in (dict(rows=3), dict(fixtures=True), dict(null_date=-1), dict(fixtures=0)):
-        assert not _event_dates({"event_dates": [{**row, "coverage": {**counts, **invalid}}]}, package)
+        assert not _event_dates(
+            {"event_dates": [{**row, "coverage": {**counts, **invalid}}]}, package
+        )
     counts.update(missing_column=0, different_days=1)
     verified = render(lambda: _render_contrasts(report, package))
     assert "Different days · 1" in verified.text

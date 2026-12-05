@@ -85,7 +85,10 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                 message.text = "These references are for comparison. The saved review is unchanged."
             from .case360_conversation import render_code_leads
             from .case360_result import (
-                _dictionary_pairs, _event_dates, render_dictionary_pairs, render_event_dates,
+                _dictionary_pairs,
+                _event_dates,
+                render_dictionary_pairs,
+                render_event_dates,
             )
 
             with references:
