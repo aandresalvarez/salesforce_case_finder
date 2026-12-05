@@ -1,5 +1,6 @@
 """User decisions through real NiceGUI callbacks; no private runtime or data."""
 import asyncio
+import hashlib
 import json
 from unittest.mock import AsyncMock
 
@@ -13,6 +14,26 @@ def test_checkpoint_explains_what_exists_before_first_sql():
     replay = case360_history.checkpoint_message({**proof, "reuses_confirmed_plan": True})
     assert "reuse the saved plan" in replay and "generated SQL" not in replay
     assert "generated SQL" in case360_history.checkpoint_message({"reused_generation": True})
+
+
+def test_list_warning_requires_matching_sql_and_list_and_does_not_decide_eligibility(render):
+    from casefinder.ui.case360_result import render_study_list_check
+
+    sql = "SELECT 1 AS fixture"
+    cohort = {"sql": sql, "external_inputs": [
+        {"name": "case360_study_rows", "local_study_list": {"sha256": "c" * 64}}]}
+    package = {"package": {"cohort": cohort}}
+    check = {"cohort_sha256": hashlib.sha256(sql.encode()).hexdigest(), "source_sha256": "c" * 64,
+             "fields": [{"name": "accepted", "encoding": "YES_NO", "tests": ["PRESENCE"]},
+                        {"name": "active", "encoding": "ZERO_ONE", "tests": ["VALUE_TEST"]}]}
+    tree = render(lambda: render_study_list_check(check, package))
+    assert "accepted (yes / no)" in tree.text and "accepts either value" in tree.text
+    assert "active (0 / 1)" in tree.text and "Verify that the correct side qualifies" in tree.text
+    for altered in ({"source_sha256": "a" * 64}, {"cohort_sha256": "b" * 64},
+                    {"fields": [{"name": "private text", "encoding": "YES_NO", "tests": []}]}):
+        tree = render(lambda row=altered: render_study_list_check({**check, **row}, package))
+        assert "could not be verified" in tree.text
+        assert "private text" not in tree.text and "accepts either value" not in tree.text
 
 
 def test_installed_references_stay_separate_and_fail_closed_across_pages(render, monkeypatch):

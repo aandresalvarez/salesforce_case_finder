@@ -34,6 +34,7 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
     sources: list[dict] = []
     header = None
     comparison = None
+    study_list = None
     while True:
         page = await client.request("check_saved_references", {**pins, "offset": len(sources)},
                                     run_id=run_id)
@@ -58,12 +59,17 @@ async def _installed_references(client, run_id: str, pins: dict) -> dict:
             if header is not None or not isinstance(page["synthetic_comparison"], dict):
                 raise invalid
             comparison = page["synthetic_comparison"]
+        if "study_list_check" in page:
+            if header is not None or not isinstance(page["study_list_check"], dict):
+                raise invalid
+            study_list = page["study_list_check"]
         header = details
         if (not page["sources"] and page["total"]) or (page["total"] and not page["has_examples"]):
             raise invalid
         sources.extend(page["sources"])
         if len(sources) == page["total"] and page.get("next_offset") is None:
-            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison}
+            return {**header, **pins, "sources": sources, "synthetic_comparison": comparison,
+                    "study_list_check": study_list}
         if len(sources) >= page["total"] or page.get("next_offset") != len(sources):
             raise invalid
 
@@ -104,6 +110,7 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                 _event_dates,
                 render_dictionary_pairs,
                 render_event_dates,
+                render_study_list_check,
             )
 
             with references:
@@ -117,6 +124,7 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
                     ui.label("The saved request had no imported snapshot.")
                 if render_code_leads([result]) != result["total"]:
                     raise ValueError("Incomplete reference evidence.")
+                render_study_list_check(result.get("study_list_check"), package)
                 comparison = result["synthetic_comparison"]
                 if comparison is not None:
                     pairs = _dictionary_pairs(comparison, package)
@@ -144,7 +152,11 @@ def _offer_reference_check(client, run_id: str, view: dict, package: dict | None
             if not button.is_deleted:
                 button.enable()
 
-    button = ui.button("Check installed code references", on_click=refresh_references)
+    cohort = ((package or {}).get("package") or {}).get("cohort") or {}
+    has_list = any(isinstance(row, dict) and row.get("local_study_list")
+                   for row in cohort.get("external_inputs") or [])
+    button = ui.button("Check study list and code references" if has_list else
+                       "Check installed code references", on_click=refresh_references)
     button.props("flat no-caps")
     message = ui.label("Compare local sources and test available synthetic examples. "
                        "This leaves the SQL unchanged and sends no model request.")
