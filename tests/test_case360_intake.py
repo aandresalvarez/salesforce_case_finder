@@ -812,6 +812,118 @@ def test_suggestion_is_optional_editable_shared_and_never_applied_on_render(rend
     asyncio.run(check())
 
 
+def test_answer_refreshes_decisions_and_preserves_an_edit_queued_during_save(render, monkeypatch):
+    class Survey(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "intake_update" and params["action"] == "answer":
+                await self.release.wait()
+                result = await super().request(method, params, **kwargs)
+                self.state["summary"]["fields"]["age_reference"] = "On enrollment"
+                self.state["membership_answer_history"] = [self.state["questions"].pop(0)]
+                self.state["questions"].pop(0)  # A redundant paraphrase was retired.
+                return result
+            return await super().request(method, params, **kwargs)
+
+    client = Survey(analyzed=True)
+    client.release = asyncio.Event()
+    client.state["questions"].append(dict(
+        client.state["questions"][0], id="age-again", researcher_text="Age on which date?"
+    ))
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            current, duplicate = [
+                f for f in tree.of_type("Textarea") if f._props.get("label") == "Your answer"
+            ]
+            fields = {f._props.get("label"): f for f in tree.of_type("Textarea")}
+            current.value = "On enrollment"
+            await asyncio.sleep(0)
+            fields["Data variables"].value = "Total score"
+            await asyncio.sleep(0)
+            client.release.set()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert fields["Age reference"].value == "On enrollment"
+            assert current.enabled and not duplicate.enabled
+            assert "No longer requested" in tree.text
+            assert "Required questions still open" not in tree.text
+            assert client.state["summary"]["fields"]["age_reference"] == "On enrollment"
+            assert client.state["summary"]["fields"]["variables"] == "Total score"
+            press(tree, "Save scope edits")
+            await asyncio.sleep(0)
+            assert [p["action"] for m, p in client.calls if m == "intake_update"] == [
+                "answer", "scope"
+            ]
+            await restore()
+            assert "Previously answered" in tree.text
+            assert "Age on which date?" not in tree.text
+            assert "On enrollment" in tree.text
+
+    asyncio.run(check())
+
+
+def test_follow_up_from_an_answer_is_reachable_and_old_notes_are_not_restored(
+    render, monkeypatch
+):
+    class FollowUp(IntakeClient):
+        async def request(self, method, params=None, **kwargs):
+            result = await super().request(method, params, **kwargs)
+            if method == "intake_update" and params["action"] == "answer":
+                self.state["summary"]["assumptions"] = ["Confirm which programs to include."]
+                self.state["questions"].append(dict(
+                    self.state["questions"][0], id="program", answer="", status="pending",
+                    researcher_text="Should weekend programs count?",
+                ))
+            return result
+
+    client = FollowUp(analyzed=True)
+    client.state["summary"]["assumptions"] = ["Age at which event?"]
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            fields = {f._props.get("label"): f for f in tree.of_type("Textarea")}
+            fields["Your answer"].value = "First day of the program."
+            for _ in range(3):
+                await asyncio.sleep(0)
+            assert next(f.value for k, f in fields.items() if k.startswith("Open decisions")) == (
+                "Confirm which programs to include."
+            )
+            assert next(b for b in tree.buttons() if b.text == "Review new questions").visible
+            press(tree, "Review new questions")
+            await asyncio.sleep(0)
+            assert "Should weekend programs count?" in tree.text
+            assert "Required questions still open · 1" in tree.text
+            assert [p["action"] for m, p in client.calls if m == "intake_update"] == ["answer"]
+
+    asyncio.run(check())
+
+
+def test_late_answer_to_a_retired_question_never_reaches_the_engine():
+    client = IntakeClient(analyzed=True)
+    session = flow.IntakeSession(client)
+
+    async def check():
+        await session.load("synthetic")
+        async with session.lock:
+            queued = asyncio.create_task(session.update("answer", {
+                "question_id": "age", "text": "Tomorrow", "status": "answered",
+            }))
+            await asyncio.sleep(0)
+            session.state["questions"].clear()
+        with pytest.raises(BridgeError) as error:
+            await queued
+        assert "no longer" in flow.intake_failure_message(error.value)
+        assert all(method != "intake_update" for method, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_stale_suggestions_cannot_replace_an_answer(render, monkeypatch):
     client = suggested_client()
     tree, restore = setup(render, monkeypatch, client)

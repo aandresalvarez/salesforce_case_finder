@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Callable
 from pathlib import Path
 
 from nicegui import ui
@@ -42,6 +43,10 @@ ERROR_TEXT = {
     "INTAKE_FROZEN": "This revision is ready to start. Retry to continue its saved inputs.",
     "UPLOAD_CAPACITY_REACHED": "This request has reached its attachment limit.",
     "INTAKE_REVISION_CHANGED": "This request changed in another view. Reopen it before editing.",
+    "QUESTION_NOT_FOUND": (
+        "This question is no longer open. Your last edit was not saved. "
+        "Review the scope or add a separate question if the detail still matters."
+    ),
     "SOURCE_REVIEW_REQUIRED": "An attachment is unavailable. Open its source details.",
     "TRANSCRIPTION_REQUIRED": (
         "An attachment has no readable text. Open View source to add a transcription, "
@@ -272,7 +277,9 @@ def render(*, run_id: str | None = None) -> None:
                 panel.props(remove="inert")
         stop_button.set_visibility(value)
 
-    async def mutate(action: str, value: dict, refresh=True) -> bool:
+    async def mutate(
+        action: str, value: dict | Callable[[dict], dict | None], refresh=True
+    ) -> bool:
         if model["busy"]:
             return False
         try:
@@ -559,6 +566,56 @@ def render(*, run_id: str | None = None) -> None:
                 analyze.text = "Start SQL author"
             busy(model["busy"])
             return
+        form = controller()
+        cards = {}
+        fields = {}
+        required_note = None
+        assumptions = None
+        shown = dict((state.get("summary") or {}).get("fields", {}))
+        shown_notes = list((state.get("summary") or {}).get("assumptions", []))
+
+        def reflect_answers() -> None:
+            # Keep the cursor and any draft edits while showing the saved form.
+            if form is not controller():
+                return
+            active = form.answerable()
+            for key, (card, control, badge) in cards.items():
+                saved = active.get(key)
+                control.set_enabled(saved is not None)
+                if saved is None:
+                    card.props("inert")
+                    badge.text = "No longer requested after your other answers."
+                else:
+                    card.props(remove="inert")
+                    badge.text = saved["status"].replace("_", " ").title()
+            pending = [
+                q for q in form.state.get("questions", []) if q["status"] == "pending"
+            ]
+            if cards:
+                title.text = "Clarification questions" if pending else "Saved clarification answers"
+                outstanding = sum(bool(q.get("blocking")) for q in pending)
+                guidance.text = (
+                    "Answer the remaining required decisions to confirm the scope."
+                    if outstanding else ""
+                )
+                if required_note is not None:
+                    required_note.text = (
+                        f"Required questions still open · {outstanding}. "
+                        "Answer them above before confirming the scope." if outstanding else ""
+                    )
+                updated.set_visibility(any(q["id"] not in cards for q in pending))
+            saved_summary = form.state.get("summary") or {}
+            latest = saved_summary.get("fields", {})
+            for key, field in fields.items():
+                if (field.value or "") == shown.get(key, ""):
+                    field.value = latest.get(key, "")
+                shown[key] = latest.get(key, "")
+            if assumptions is not None:
+                notes = saved_summary.get("assumptions", [])
+                if (assumptions.value or "") == "\n".join(shown_notes):
+                    assumptions.value = "\n".join(notes)
+                shown_notes[:] = notes
+
         with questions:
             historical = {
                 q["id"]: q for q in state.get("membership_answer_history", [])
@@ -579,15 +636,8 @@ def render(*, run_id: str | None = None) -> None:
             if state.get("questions"):
                 with ui.column().classes("c360-card"):
                     needs_answer = any(q.get("status") == "pending" for q in state["questions"])
-                    heading = (
-                        "Clarification questions" if needs_answer else "Saved clarification answers"
-                    )
-                    ui.label(heading).classes("c360-card-title")
-                    if any(
-                        q.get("blocking") and q.get("status") == "pending"
-                        for q in state["questions"]
-                    ):
-                        ui.label("Answer the remaining required decisions to confirm the scope.")
+                    title = ui.label().classes("c360-card-title")
+                    guidance = ui.label()
                     if state.get("scope_recovery") and not state.get("analysis_stale"):
                         next_action = (
                             "Answer the open questions and review the scope below." if needs_answer
@@ -613,7 +663,7 @@ def render(*, run_id: str | None = None) -> None:
                         ["Researcher", "Analyst"], value=model["audience"], on_change=audience
                     )
                     for q in state["questions"]:
-                        with ui.column().classes("c360-question"):
+                        with ui.column().classes("c360-question") as card:
                             ui.label(
                                 researcher_text(q)
                                 if model["audience"] == "Researcher"
@@ -627,7 +677,9 @@ def render(*, run_id: str | None = None) -> None:
                             ).classes("text-xs")
                             advice_panel = ui.column().classes("w-full gap-2")
 
-                            async def answer(event, question=q, badge=answer_status) -> None:
+                            async def answer(event, question=q) -> None:
+                                if form is not controller():
+                                    return
                                 value = event.value or ""
                                 if await mutate(
                                     "answer",
@@ -638,7 +690,7 @@ def render(*, run_id: str | None = None) -> None:
                                     },
                                     refresh=False,
                                 ):
-                                    badge.text = "Answered" if value.strip() else "Pending"
+                                    reflect_answers()
 
                             field = (
                                 ui.textarea(
@@ -648,6 +700,7 @@ def render(*, run_id: str | None = None) -> None:
                                 .classes("w-full")
                             )
 
+                            cards[q["id"]] = card, field, answer_status
                             with advice_panel:
                                 if state.get("analysis_stale"):
                                     ui.label(
@@ -758,6 +811,12 @@ def render(*, run_id: str | None = None) -> None:
                                 ui.button("Keep pending", on_click=keep_pending).props(
                                     "flat no-caps"
                                 )
+                    async def show_updated() -> None:
+                        if not fields or await save_scope():
+                            redraw()
+
+                    updated = ui.button("Review new questions", on_click=show_updated)
+                    updated.set_visibility(False)
                     ui.button(
                         "Export researcher questions",
                         on_click=lambda: ui.download(
@@ -821,15 +880,7 @@ def render(*, run_id: str | None = None) -> None:
                             "parameter, but cannot verify the roster or its links. "
                             "Keep the original responses when reviewing the updated scope."
                         ).classes("text-amber-800")
-                    required = sum(
-                        q.get("status") == "pending" and bool(q.get("blocking"))
-                        for q in state.get("questions", [])
-                    )
-                    if required:
-                        ui.label(
-                            f"Required questions still open · {required}. "
-                            "Answer them above before confirming the scope."
-                        ).classes("text-amber-800")
+                    required_note = ui.label().classes("text-amber-800")
                     render_verification_tasks(summary)
                     ui.label(
                         f"Date reference: {state['reference_date']}. "
@@ -841,7 +892,6 @@ def render(*, run_id: str | None = None) -> None:
                         .classes("w-full")
                         for key, label in SCOPE_LABELS.items()
                     }
-                    assumptions = None
                     if summary.get("assumptions"):
                         assumptions = ui.textarea(
                             "Open decisions · Update the scope above and remove each resolved item",
@@ -852,27 +902,38 @@ def render(*, run_id: str | None = None) -> None:
                             "text-xs"
                         )
 
-                    async def save_scope() -> bool:
-                        if model["busy"]:
-                            return False
-                        saved_notes = summary.get("assumptions", [])
+                    def scope_changes(latest: dict) -> dict | None:
+                        # The bridge takes a complete snapshot. Overlay only edits made
+                        # here, under the same lock that checks the saved revision.
+                        current = latest.get("summary") or {}
+                        saved = current.get("fields", {})
+                        values = {k: f.value or "" for k, f in fields.items()}
+                        for key in values:
+                            if values[key] == shown.get(key, ""):
+                                values[key] = saved.get(key, "")
+                        saved_notes = current.get("assumptions", [])
                         note_text = (assumptions.value or "") if assumptions is not None else ""
                         next_notes = (
-                            saved_notes if note_text == "\n".join(saved_notes)
+                            saved_notes
+                            if assumptions is None or note_text == "\n".join(shown_notes)
                             else [line.strip() for line in note_text.splitlines() if line.strip()]
                         )
-                        values = {
-                            "fields": {k: f.value or "" for k, f in fields.items()},
-                            "assumptions": next_notes,
-                        }
-                        # Compare with the latest saved values, including any autosave
-                        # queued before this click. A confirmation is not a scope edit.
-                        c = controller()
-                        async with c.lock:
-                            current = c.state.get("summary") or {}
-                            if all(current.get(key) == value for key, value in values.items()):
-                                return True
-                        return await mutate("scope", values, refresh=False)
+                        if values == saved and next_notes == saved_notes:
+                            return None
+                        return {"fields": values, "assumptions": next_notes}
+
+                    async def save_scope() -> bool:
+                        if form is not controller() or model["busy"]:
+                            return False
+                        if not await mutate("scope", scope_changes, refresh=False):
+                            return False
+                        if form is not controller():
+                            return False
+                        current = form.state.get("summary") or {}
+                        shown.update(current.get("fields", {}))
+                        if assumptions is not None:
+                            shown_notes[:] = current.get("assumptions", [])
+                        return True
 
                     async def build() -> None:
                         if await save_scope():
@@ -929,6 +990,7 @@ def render(*, run_id: str | None = None) -> None:
                         ui.label(
                             "Sources or request text changed. Analyze again to update the summary."
                         ).classes("text-amber-800")
+        reflect_answers()
         analyze.text = (
             "Retry and continue"
             if model["view"] and model["view"].get("phase") == "PREPARED"
