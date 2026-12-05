@@ -16,6 +16,23 @@ def test_checkpoint_explains_what_exists_before_first_sql():
     assert "generated SQL" in case360_history.checkpoint_message({"reused_generation": True})
 
 
+def test_unfunded_findings_distinguish_a_refusal_from_an_unconfirmed_charge():
+    from casefinder.ui.case360_details import local_checkpoint_message
+
+    proof = {"can_resume": False, "code": "REVIEW_BUDGET_HOLD", "verified_checkpoint": True,
+             "completed_requirements": 8, "total_requirements": 11, "pending_requirements": 3,
+             "required_reservation_usd": 2.0,
+             "budget": {"remaining_usd": 1.15, "uncertain_reservation_usd": 0}}
+    message = local_checkpoint_message(proof)
+    assert "8 of 11 requirements reviewed. 3 pending" in message
+    assert "$2.00 reservation" in message and "$1.15 left" in message
+    assert "never sent or charged" in message
+    for invalid in ({"can_resume": True}, {"total_requirements": 10}, {"pending_requirements": 0},
+                    {"required_reservation_usd": float("nan")}, {"required_reservation_usd": 1.15},
+                    {"budget": {"remaining_usd": 0, "uncertain_reservation_usd": 1}}):
+        assert not local_checkpoint_message({**proof, **invalid})
+
+
 def test_offline_checkpoint_shows_exact_saved_boundary_without_resume(render, monkeypatch):
     from nicegui import core
 

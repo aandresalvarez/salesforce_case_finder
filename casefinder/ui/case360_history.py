@@ -260,7 +260,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             if feedback.is_deleted:
                 return
             with feedback:
-                if proof.get("code") == "CHECKPOINT_READ_ONLY":
+                if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
                     message = local_checkpoint_message(proof)
                     ui.label(message or "Saved progress could not be verified.")
                     return

@@ -1276,7 +1276,7 @@ def render(*, run_id: str | None = None) -> None:
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if checked_view is not model["view"]:
                 return
-            if proof.get("code") == "CHECKPOINT_READ_ONLY":
+            if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
                 message = local_checkpoint_message(proof)
                 status.text = message or "Saved progress could not be verified."
                 if receipt_label is not None:
