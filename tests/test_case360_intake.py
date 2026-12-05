@@ -482,7 +482,7 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("verified", [True, False])
+@pytest.mark.parametrize("verified", [True, False, None])
 @pytest.mark.parametrize("interruption", ["planning", "draft", "review"])
 def test_saved_sql_continues_only_from_verified_checkpoint(
         render, monkeypatch, verified, interruption):
@@ -500,6 +500,12 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
         async def request(self, method, params=None, **kwargs):
             if method == "prepare_resume":
                 self.calls.append((method, copy.deepcopy(params)))
+                if verified is None:
+                    mode = "resume_confirmed_planning" if interruption == "planning" else ""
+                    return {"can_resume": False, "verified_checkpoint": True,
+                            "code": "CHECKPOINT_READ_ONLY", "mode": mode,
+                            "reused_generation": interruption == "review",
+                            "reuses_confirmed_plan": interruption == "planning"}
                 return {"can_resume": verified, "checkpoint_sha256": "c" * 64}
             if method == "resume_run":
                 self.calls.append((method, copy.deepcopy(params)))
@@ -542,7 +548,7 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
             press(tree, action)
             for _ in range(5):
                 await real_sleep(0)
-            assert client.resumed is verified
+            assert client.resumed is bool(verified)
             assert client.state["questions"][0]["answer"] == "At index date"
             assert not any(m in {"prepare_intake", "authorize_run", "start_run"}
                            for m, _ in client.calls)
@@ -551,6 +557,10 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                 assert [p for m, p in client.calls if m == "resume_run"] == [
                     {"checkpoint_sha256": "c" * 64}
                 ]
+            elif verified is None:
+                assert "Model access is off" in tree.text
+                assert "No model request was sent" in tree.text
+                assert not any(m == "resume_run" for m, _ in client.calls)
             else:
                 assert "could not be verified" in tree.text
                 if interruption != "review":

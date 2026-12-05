@@ -25,7 +25,7 @@ from .case360_conversation import (
     progress_text,
     render_sources,
 )
-from .case360_details import render_json, review_receipt_message
+from .case360_details import local_checkpoint_message, render_json, review_receipt_message
 from .case360_result import (
     partial_requirements,
     pending_filter_sources,
@@ -1275,6 +1275,12 @@ def render(*, run_id: str | None = None) -> None:
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if checked_view is not model["view"]:
+                return
+            if proof.get("code") == "CHECKPOINT_READ_ONLY":
+                message = local_checkpoint_message(proof)
+                status.text = message or "Saved progress could not be verified."
+                if receipt_label is not None:
+                    receipt_label.text = status.text
                 return
             if proof.get("code") == "REVIEW_RECEIPT_PENDING":
                 if receipt_label is not None:

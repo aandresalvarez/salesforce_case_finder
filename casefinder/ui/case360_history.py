@@ -9,7 +9,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
-from .case360_details import render_json, review_receipt_message
+from .case360_details import local_checkpoint_message, render_json, review_receipt_message
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
@@ -242,14 +242,28 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                                 render_preparation(previous_run=run_id, draft=result["contract"])
                 if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
-                    ui.button("Check saved checkpoint", on_click=lambda: inspect_checkpoint(run_id))
+                    feedback = ui.column().classes("w-full")
+                    button = ui.button(
+                        "Check saved checkpoint",
+                        on_click=lambda: inspect_checkpoint(run_id, feedback, button),
+                    )
         except ERRORS as error:
             status.text = str(error)
 
-    async def inspect_checkpoint(run_id: str) -> None:
+    async def inspect_checkpoint(run_id: str, feedback, button) -> None:
+        if not button.enabled:
+            return
+        button.disable()
+        feedback.clear()
         try:
             proof = await session.client().request("prepare_resume", run_id=run_id)
-            with panel:
+            if feedback.is_deleted:
+                return
+            with feedback:
+                if proof.get("code") == "CHECKPOINT_READ_ONLY":
+                    message = local_checkpoint_message(proof)
+                    ui.label(message or "Saved progress could not be verified.")
+                    return
                 if not proof.get("can_resume"):
                     if proof.get("code") == "REVIEW_RECEIPT_PENDING":
                         ui.label("SQL review paused. The reservation is retained.")
@@ -263,7 +277,12 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))
         except ERRORS as error:
-            status.text = str(error)
+            if not feedback.is_deleted:
+                with feedback:
+                    ui.label(str(error))
+        finally:
+            if not button.is_deleted:
+                button.enable()
 
     async def resume(run_id: str, proof: dict) -> None:
         try:

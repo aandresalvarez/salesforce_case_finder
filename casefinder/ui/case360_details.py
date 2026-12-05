@@ -9,6 +9,23 @@ from nicegui import ui
 PAGE_CHARS = 12_000
 
 
+def local_checkpoint_message(proof: dict) -> str:
+    """A local verification is never a promise to resume paid work."""
+    if (proof.get("can_resume") is not False or proof.get("code") != "CHECKPOINT_READ_ONLY"
+            or proof.get("verified_checkpoint") is not True):
+        return ""
+    if proof.get("mode") == "resume_confirmed_planning":
+        state = ("Output plan verified. Source checks come next. No SQL draft yet."
+                 if proof.get("reuses_confirmed_plan") is True
+                 else "Scope verified. Planning is still pending. No SQL draft yet.")
+    elif proof.get("reused_generation") is True:
+        state = "Saved SQL verified. The draft is available for review."
+    else:
+        state = "Saved progress verified. SQL drafting is incomplete."
+    return (f"{state} Model access is off. Check Beta settings before continuing. "
+            "No model request was sent.")
+
+
 def review_receipt_message(proof: dict) -> str:
     """Render only bounded, non-content metadata from the local receipt check."""
     result = proof.get("receipt_check")

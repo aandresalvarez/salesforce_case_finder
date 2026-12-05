@@ -16,6 +16,57 @@ def test_checkpoint_explains_what_exists_before_first_sql():
     assert "generated SQL" in case360_history.checkpoint_message({"reused_generation": True})
 
 
+def test_offline_checkpoint_shows_exact_saved_boundary_without_resume(render, monkeypatch):
+    from nicegui import core
+
+    class ReadOnly(SyntheticClient):
+        def __init__(self):
+            super().__init__()
+            self.proof = {"can_resume": False, "code": "CHECKPOINT_READ_ONLY",
+                          "verified_checkpoint": True, "mode": "resume_confirmed_planning",
+                          "reuses_confirmed_plan": True}
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "get_run":
+                return {**self.rows[0], "execution_status": "INTERRUPTED"}
+            if method == "prepare_resume":
+                self.calls.append((method, params, kwargs))
+                await asyncio.sleep(0)
+                return self.proof
+            return await super().request(method, params, **kwargs)
+
+    client = ReadOnly()
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+            await asyncio.sleep(0)
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+            tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+            await asyncio.sleep(0)
+            button = next(b for b in tree.buttons() if b.text == "Check saved checkpoint")
+            for expected in ("Output plan verified", "Saved SQL verified", "could not be verified"):
+                tree.press(button)
+                tree.press(button)
+                for _ in range(3):
+                    await asyncio.sleep(0)
+                assert expected in tree.text and button.enabled
+                assert "Resume verified checkpoint" not in tree.button_labels()
+                if expected.startswith("Output"):
+                    assert "No SQL draft yet" in tree.text and "Model access is off" in tree.text
+                    client.proof.update(mode="resume_initial_review", reused_generation=True)
+                else:
+                    assert "Output plan verified" not in tree.text
+                    client.proof.update(can_resume=True, verified_checkpoint=False)
+        assert [m for m, _, _ in client.calls].count("prepare_resume") == 3
+        assert all(m != "resume_run" for m, _, _ in client.calls)
+
+    asyncio.run(check())
+
+
 def test_list_warning_requires_matching_sql_and_list_and_does_not_decide_eligibility(render):
     from casefinder.ui.case360_result import render_study_list_check
 
