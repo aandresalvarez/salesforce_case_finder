@@ -24,6 +24,75 @@ def test_revisions_are_bound_to_the_original_result():
     assert result["validations"] == ["old PASS"]
 
 
+def test_version_switch_keeps_one_study_choice_and_saves_it_for_the_active_list(
+    render, monkeypatch,
+):
+    import asyncio
+
+    from nicegui import core
+
+    from casefinder.ui import case360_sql_revisions as panel
+
+    history, result, ref = fixture()
+    revision = history["records"][0]
+    revision.update(label="V2 · Study list input", study_input={"columns": ["participant"]})
+    question = "Should a remote workshop count toward attendance?"
+    options = ["Count both kinds of workshops.", "Only count in-person workshops."]
+    saved = []
+    loads = []
+
+    class Bridge:
+        capabilities = ("review_membership",)
+
+        async def artifact(self, run, target):
+            return history
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "get_run":
+                return {"sql_revisions_artifact": {"sha256": "d" * 64}}
+            assert method == "review_membership" and params["revision"] == 1
+            if params["answers"]:
+                assert params["token"] == "active-input"
+                saved.extend(params["answers"])
+            if saved:
+                return {"status": "author_ready",
+                        "decisions": [{"rule": options[0], "basis": "app_answer"}]}
+            return {"status": "pending", "token": "active-input", "questions": [{
+                "id": "attendance", "question": question, "option": None,
+                "example": "A person attended by phone.", "options": options, "conflict": False,
+            }]}
+
+    monkeypatch.setattr(panel.session, "client", Bridge)
+    monkeypatch.setattr(panel.ui, "timer", lambda _, action, **kw: loads.append(action))
+    monkeypatch.setattr(panel, "render_study_list", lambda *a: None)
+    monkeypatch.setattr(panel, "render_revision", lambda *a, **kw: panel.ui.label("Latest draft"))
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree = render(panel.render_versions, result, "run-test", ref,
+                      lambda: panel.ui.label("Original draft"))
+        with tree.client:
+            await loads.pop()()
+            version, = tree.of_type("Select")
+            radio, = tree.of_type("Radio")
+            radio.value = 0
+            version.value = 0
+            assert "Original draft" in tree.text
+            assert tree.text.count(question) == 1
+            assert "V2" in tree.text and "current study list" in tree.text
+            version.value = 1
+            assert "Latest draft" in tree.text
+            assert tree.of_type("Radio") == [radio] and radio.value == 0
+            tree.press(next(b for b in tree.buttons() if b.text == "Save decision and continue"))
+            await asyncio.sleep(0)
+            assert saved == [{"id": "attendance", "option": 0}]
+            assert options[0] in tree.text and question not in tree.text
+            assert "Continue with the SQL author" in tree.text
+            assert not tree.of_type("Radio")
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("change", [{"sql": "changed"}, {"inherited_validation": True},
                                     {"execution_status": "COMPLETED"},
                                     {"dry_run_status": "PASS"}])
