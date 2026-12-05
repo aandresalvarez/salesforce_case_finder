@@ -7,6 +7,14 @@ from casefinder.case360 import session
 from casefinder.ui import case360_close, case360_history
 
 
+def test_checkpoint_explains_what_exists_before_first_sql():
+    proof = {"mode": "resume_confirmed_planning", "reused_generation": False}
+    assert "no SQL draft yet" in case360_history.checkpoint_message(proof)
+    replay = case360_history.checkpoint_message({**proof, "reuses_confirmed_plan": True})
+    assert "reuse the saved plan" in replay and "generated SQL" not in replay
+    assert "generated SQL" in case360_history.checkpoint_message({"reused_generation": True})
+
+
 def test_installed_references_stay_separate_and_fail_closed_across_pages(render, monkeypatch):
     from nicegui import core
 

@@ -483,10 +483,11 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
 
 
 @pytest.mark.parametrize("verified", [True, False])
-@pytest.mark.parametrize("draft_interrupted", [True, False])
+@pytest.mark.parametrize("interruption", ["planning", "draft", "review"])
 def test_saved_sql_continues_only_from_verified_checkpoint(
-        render, monkeypatch, verified, draft_interrupted):
-    action = "Continue drafting SQL" if draft_interrupted else "Continue saved review"
+        render, monkeypatch, verified, interruption):
+    action = {"planning": "Continue SQL preparation", "draft": "Continue drafting SQL",
+              "review": "Continue saved review"}[interruption]
 
     class SavedReviewClient(IntakeClient):
         resumed = False
@@ -515,12 +516,15 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if reference["artifact_id"] == "result":
-                cut = draft_interrupted and not self.resumed
+                cut = interruption != "review" and not self.resumed
                 result.update(execution_status=self.view()["execution_status"],
                               packages=[] if cut else [{"sql": "saved synthetic SQL"}],
                               ledger=[{"phase": "generate", "billing_model": "gemini-4-neon",
                                        "finish": "MAX_TOKENS"}] if cut else [],
                               scope_confirmation_required=False)
+                if cut and interruption == "planning":
+                    result.update(conversation={"intake_review_required": False},
+                                  ledger=[{"phase": "intake"}, {"phase": "intake-compact"}])
             return result
 
     client = SavedReviewClient(analyzed=True)
@@ -549,7 +553,7 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                 ]
             else:
                 assert "could not be verified" in tree.text
-                if draft_interrupted:
+                if interruption != "review":
                     assert "saved work and recorded charges are available in history" in tree.text
                 else:
                     assert "Open saved SQL and study decisions to review the draft" in tree.text

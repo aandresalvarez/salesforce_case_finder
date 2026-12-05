@@ -14,6 +14,21 @@ from .case360_details import render_json, review_receipt_message
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
 
+def checkpoint_message(proof: dict) -> str:
+    """Only promise a draft when the verified checkpoint actually contains one."""
+    if proof.get("mode") == "resume_confirmed_planning":
+        if proof.get("reuses_confirmed_plan"):
+            return ("Output plan verified. The beta can continue with source checks and SQL "
+                    "drafting. It will reuse the saved plan and keep both recorded charges.")
+        return ("Scope verified. The beta can resume planning within the remaining budget. "
+                "There is no SQL draft yet.")
+    if proof.get("resumes_author_cursor"):
+        return "Verified checkpoint. Continue from the saved author response."
+    if proof.get("reused_generation") is False:
+        return "Saved progress verified. Continue drafting within the remaining budget."
+    return "Verified checkpoint. Previously generated SQL and recorded charges will be reused."
+
+
 async def _installed_references(client, run_id: str, pins: dict) -> dict:
     """Read consistent pages for this exact saved request. Discard incomplete results."""
     sources: list[dict] = []
@@ -231,10 +246,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return
-                ui.label("Verified checkpoint. Continue from the saved author response."
-                         if proof.get("resumes_author_cursor") else
-                         "Verified checkpoint. Previously generated SQL and recorded charges "
-                         "will be reused.")
+                ui.label(checkpoint_message(proof))
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 ui.button("Resume verified checkpoint",
                           on_click=lambda: resume(run_id, proof))

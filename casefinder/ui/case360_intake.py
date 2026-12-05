@@ -1101,6 +1101,19 @@ def render(*, run_id: str | None = None) -> None:
             and row.get("finish") in {"MAX_TOKENS", "CONTINUATION"}
             for row in result.get("ledger", [])
         )
+        planning_cut = (
+            interrupted and not result.get("packages")
+            and (result.get("conversation") or {}).get("intake_review_required") is False
+            and [row.get("phase") for row in result.get("ledger") or []]
+            == ["intake", "intake-compact"]
+        )
+        if planning_cut:
+            with recovery, ui.column().classes("c360-card"):
+                ui.label("SQL preparation paused").classes("c360-card-title")
+                ui.label("Your scope and answers are saved. The beta will verify the saved plan "
+                         "and charges before continuing within your remaining budget.")
+                ui.button("Continue SQL preparation", on_click=continue_review).props(
+                    "unelevated no-caps")
         if draft_cut:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("SQL drafting was interrupted").classes("c360-card-title")
@@ -1236,6 +1249,7 @@ def render(*, run_id: str | None = None) -> None:
             else "Partial SQL draft saved. Check the unresolved criteria before use."
             if partial_requirements(result)
             else "Continue drafting from the saved response." if draft_cut
+            else "Planning stopped before a SQL draft was created." if planning_cut
             else ERROR_TEXT["SOURCE_RECEIPT_PENDING"]
             if interrupted_source_review(result) and measured
             and measured.get("uncertain_reservation_usd", 0) > 0
