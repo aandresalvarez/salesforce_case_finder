@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -25,7 +26,14 @@ from .case360_conversation import (
     progress_text,
     render_sources,
 )
-from .case360_details import local_checkpoint_message, render_json, review_receipt_message
+from .case360_details import (
+    local_checkpoint_message,
+    render_json,
+    review_available,
+    review_receipt_message,
+    study_card,
+    verified_progress,
+)
 from .case360_result import (
     partial_requirements,
     pending_filter_sources,
@@ -100,6 +108,41 @@ def intake_failure_message(error: Exception) -> str:
             ):
                 return f"Check {label} in Confirm scope. Describe the study rule for this field."
     return ERROR_TEXT.get(code, str(error))
+
+
+def review_restart_key(proof: dict, result: dict, view: dict, *, active_build: bool) -> str | None:
+    """Resume once during the analyst's build. Opening history is read-only."""
+    ledger = result.get("ledger") or []
+    last = ledger[-1] if ledger else {}
+    budget = proof.get("budget") or {}
+    checkpoint = proof.get("checkpoint_sha256")
+    if (
+        active_build
+        and result.get("packages")
+        and not view.get("sql_revisions_artifact")
+        and result.get("execution_status") == "FAILED"
+        and view.get("execution_status") == "FAILED"
+        and not view.get("pending_review_receipt")
+        and not proof.get("pending_review_receipt")
+        and not result.get("review_membership_pending")
+        and not result.get("scope_confirmation_required")
+        and last.get("phase") == proof.get("first_unsent_review") == "review-lookup-1"
+        and last.get("not_sent") is True
+        and last.get("charge_basis") == "refused_before_send"
+        and last.get("charge_pico") == 0
+        and not last.get("response_sha256")
+        and proof.get("can_resume") is True
+        and proof.get("mode") == "resume_initial_review"
+        and proof.get("reused_generation") is True
+        and proof.get("preserves_prior_charges") is True
+        and budget.get("uncertain_reservation_usd") == 0
+        and isinstance(budget.get("remaining_usd"), (float, int))
+        and budget["remaining_usd"] > 0
+        and isinstance(checkpoint, str)
+        and re.fullmatch("[a-f0-9]{64}", checkpoint)
+    ):
+        return checkpoint
+    return None
 
 
 def pending_review_receipt(result: dict) -> bool:
@@ -1063,7 +1106,7 @@ def render(*, run_id: str | None = None) -> None:
                 ).classes("c360-detail-note")
         busy(model["busy"])
 
-    async def inspect(view: dict) -> None:
+    async def inspect(view: dict, *, active_build: bool = False) -> None:
         c = controller()
         model["view"] = view
         if view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}:
@@ -1127,6 +1170,54 @@ def render(*, run_id: str | None = None) -> None:
             render_sources(result)
         recovery.clear()
         interrupted = result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+        progress = view.get("study_progress") or {}
+        local_proof = {}
+        recovery_note = ""
+        ledger = result.get("ledger") or []
+        last = ledger[-1] if ledger else {}
+        if (
+            interrupted
+            and result.get("packages")
+            and (
+                view.get("pending_review_receipt")
+                or (verified_progress(progress) and progress.get("next") == "review")
+                or pending_review_receipt(result)
+                or (
+                    str(last.get("phase", "")).startswith("review") and last.get("not_sent") is True
+                )
+            )
+        ):
+            # This probe reads the checkpoint and transport evidence locally. A
+            # missing proof must not prevent rendering the existing SQL.
+            saved_id = c.run_id
+            try:
+                local_proof = await c.client.request("prepare_resume", run_id=saved_id)
+                if c.run_id != saved_id or model["view"] is not view:
+                    return
+                recovery_note = local_checkpoint_message(local_proof)
+                key = review_restart_key(local_proof, result, view, active_build=active_build)
+                if key:
+                    status.text = "Resuming the first unsent review step with your saved SQL…"
+                    resumed = await c.client.request(
+                        "resume_run",
+                        {"checkpoint_sha256": key},
+                        run_id=saved_id,
+                        request_id="resume-" + key,
+                    )
+                    # A second interruption needs fresh evidence and an explicit
+                    # Continue. Never loop on expired credentials.
+                    await inspect(resumed)
+                    return
+                if local_proof.get("first_unsent_review") and local_proof.get("can_resume"):
+                    recovery_note = (
+                        "The first review request was never sent or charged. "
+                        "Continue to review the existing SQL without drafting it again."
+                    )
+            except ERRORS:
+                recovery_note = (
+                    "Review paused. Your existing SQL is available below. "
+                    "Check saved progress to continue."
+                )
         index = view.get("sql_revisions_artifact")
         latest = None
         revision_notice = None
@@ -1185,19 +1276,31 @@ def render(*, run_id: str | None = None) -> None:
                 reason = str(result.get("stop_reason") or "")
                 if saved_stop_reason(reason) != reason:
                     ui.label(saved_stop_reason(reason)).props("role=status")
-                ui.label(
+                ui.label(recovery_note or (
                     "Continue from verified saved progress within the remaining request budget. "
-                    "Completed work will be reused; SQL will not be executed."
-                ).classes("c360-detail-note")
+                    "The beta will reuse completed work and will not execute SQL."
+                )).classes("c360-detail-note")
                 ui.link("Open saved SQL and study decisions", "/case360/review")
+                if local_proof.get("code") == "REVIEW_BUDGET_HOLD" and local_checkpoint_message(
+                    local_proof
+                ):
+                    return
                 ui.button("Continue the V1 review" if revision_notice else "Continue saved review",
                           on_click=continue_review).props(
                     "unelevated no-caps"
                 )
         # The visible artifact can predate the active review attempt. Never
         # modify that artifact or combine spending from different authorizations.
-        receipt = view.get("pending_review_receipt")
+        receipt = view.get("pending_review_receipt") or local_proof.get("pending_review_receipt")
         pending_review = bool(receipt) or pending_review_receipt(result)
+        show_study = verified_progress(progress) and not revision_notice
+        if show_study:
+            with recovery:
+                study_card(
+                    progress, local_proof,
+                    continue_review if interrupted and progress.get("next") == "review" else None,
+                    receipt=pending_review,
+                )
         if pending_review:
             last = receipt or result["ledger"][-1]
             if receipt and not pending_review_receipt(result):
@@ -1214,14 +1317,16 @@ def render(*, run_id: str | None = None) -> None:
                          "Your SQL, answers and completed checks are saved. "
                          "Checking local receipts does not send a model request.")
                 ui.link("Open saved SQL and study decisions", "/case360/review")
-                details = ui.label("").props("role=status aria-live=polite").classes(
-                    "c360-detail-note"
+                details = (
+                    ui.label(review_receipt_message(local_proof) if local_proof else "")
+                    .props("role=status aria-live=polite")
+                    .classes("c360-detail-note")
                 )
                 ui.button(
                     "Check saved receipt", on_click=lambda: continue_review(receipt_label=details)
                 ).props("outline no-caps")
         can_resume_original = bool(result.get("packages")) and interrupted and not pending_review
-        if can_resume_original and not revision_notice:
+        if can_resume_original and not revision_notice and not show_study:
             with recovery:
                 original_recovery()
 
@@ -1356,6 +1461,11 @@ def render(*, run_id: str | None = None) -> None:
             if check_only:
                 await inspect(await c.client.request("get_run", run_id=c.run_id))
                 return
+            progress = checked_view.get("study_progress") or {}
+            if (verified_progress(progress) and progress.get("next") == "review"
+                    and not review_available(progress, proof)):
+                status.text = "The saved review or balance changed. Reopen the study to check it."
+                return
             view = await c.client.request(
                 "resume_run",
                 {"checkpoint_sha256": proof["checkpoint_sha256"]},
@@ -1421,7 +1531,7 @@ def render(*, run_id: str | None = None) -> None:
             view = await c.client.request(
                 "start_run", run_id=c.run_id, request_id="start-" + c.run_id
             )
-            await inspect(view)
+            await inspect(view, active_build=True)
             return
         if not prepared.get("confirmed"):
             await c.client.request(
@@ -1441,7 +1551,7 @@ def render(*, run_id: str | None = None) -> None:
         )
         prepared.update(authorization)
         view = await c.client.request("start_run", run_id=c.run_id, request_id="start-" + c.run_id)
-        await inspect(view)
+        await inspect(view, active_build=True)
 
     async def stop() -> None:
         try:
