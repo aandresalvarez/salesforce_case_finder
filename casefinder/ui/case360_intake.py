@@ -26,7 +26,14 @@ from .case360_conversation import (
     progress_text,
     render_sources,
 )
-from .case360_details import local_checkpoint_message, render_json, review_receipt_message
+from .case360_details import (
+    local_checkpoint_message,
+    render_json,
+    review_available,
+    review_receipt_message,
+    study_card,
+    verified_progress,
+)
 from .case360_result import (
     partial_requirements,
     pending_filter_sources,
@@ -1163,6 +1170,7 @@ def render(*, run_id: str | None = None) -> None:
             render_sources(result)
         recovery.clear()
         interrupted = result.get("execution_status") in {"FAILED", "INTERRUPTED"}
+        progress = view.get("study_progress") or {}
         local_proof = {}
         recovery_note = ""
         ledger = result.get("ledger") or []
@@ -1172,6 +1180,7 @@ def render(*, run_id: str | None = None) -> None:
             and result.get("packages")
             and (
                 view.get("pending_review_receipt")
+                or (verified_progress(progress) and progress.get("next") == "review")
                 or pending_review_receipt(result)
                 or (
                     str(last.get("phase", "")).startswith("review") and last.get("not_sent") is True
@@ -1284,6 +1293,14 @@ def render(*, run_id: str | None = None) -> None:
         # modify that artifact or combine spending from different authorizations.
         receipt = view.get("pending_review_receipt") or local_proof.get("pending_review_receipt")
         pending_review = bool(receipt) or pending_review_receipt(result)
+        show_study = verified_progress(progress) and not revision_notice
+        if show_study:
+            with recovery:
+                study_card(
+                    progress, local_proof,
+                    continue_review if interrupted and progress.get("next") == "review" else None,
+                    receipt=pending_review,
+                )
         if pending_review:
             last = receipt or result["ledger"][-1]
             if receipt and not pending_review_receipt(result):
@@ -1309,7 +1326,7 @@ def render(*, run_id: str | None = None) -> None:
                     "Check saved receipt", on_click=lambda: continue_review(receipt_label=details)
                 ).props("outline no-caps")
         can_resume_original = bool(result.get("packages")) and interrupted and not pending_review
-        if can_resume_original and not revision_notice:
+        if can_resume_original and not revision_notice and not show_study:
             with recovery:
                 original_recovery()
 
@@ -1443,6 +1460,11 @@ def render(*, run_id: str | None = None) -> None:
                 return
             if check_only:
                 await inspect(await c.client.request("get_run", run_id=c.run_id))
+                return
+            progress = checked_view.get("study_progress") or {}
+            if (verified_progress(progress) and progress.get("next") == "review"
+                    and not review_available(progress, proof)):
+                status.text = "The saved review or balance changed. Reopen the study to check it."
                 return
             view = await c.client.request(
                 "resume_run",

@@ -212,6 +212,84 @@ def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("at_click", ["ready", "unsettled", "changed"])
+def test_review_memory_reopens_and_rechecks_before_resume(render, monkeypatch, at_click):
+    progress = dict(schema="case360_study_progress/1", version=3, completed=25, total=30,
+                    pending=5, sql_saved=True, receipts=4, evidence=9, source_count=2,
+                    blocked=5, next="review", pause="REQUEST_BUDGET")
+
+    class MemoryClient(IntakeClient):
+        funded = False
+        resumed = False
+        recheck = False
+
+        def view(self):
+            record = {**progress}
+            if self.resumed:
+                record.update(completed=30, pending=0, next="inspect", pause="NONE", blocked=0)
+            return dict(super().view(), study_progress=record,
+                        execution_status="COMPLETED" if self.resumed else "FAILED")
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "prepare_resume":
+                budget = dict(remaining_usd=5, uncertain_reservation_usd=0)
+                proof = dict(verified_checkpoint=True, can_resume=self.funded, budget=budget,
+                             completed_requirements=25, pending_requirements=5,
+                             total_requirements=30, next_reservation_usd=4)
+                if not self.funded:
+                    return dict(proof, code="REVIEW_BUDGET_HOLD", required_reservation_usd=6)
+                if self.recheck and at_click == "unsettled":
+                    budget["uncertain_reservation_usd"] = 1
+                if self.recheck and at_click == "changed":
+                    proof.update(completed_requirements=24, pending_requirements=6)
+                return dict(proof, preserves_prior_charges=True, checkpoint_sha256="c" * 64)
+            if method == "resume_run":
+                assert kwargs["request_id"] == "resume-" + "c" * 64
+                assert not self.resumed
+                self.resumed = True
+                self.calls.append((method, params))
+                return self.view()
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(execution_status=self.view()["execution_status"],
+                              packages=[{"sql": "saved synthetic SQL"}],
+                              ledger=[], scope_confirmation_required=False)
+            return result
+
+    client = MemoryClient(analyzed=True)
+    client.state["questions"][0].update(answer="At index date", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for funded in (False, True):
+                client.funded = funded
+                await restore()
+                assert "25 / 30 completed" in tree.text and "83%" in tree.text
+                assert "View SQL" in tree.text and "Evidence preserved" in tree.text
+                buttons = [b for b in tree.buttons() if b.text == "Continue review"]
+                assert len(buttons) == 1 and buttons[0].enabled is funded
+            client.recheck = True
+            press(tree, "Continue review")
+            for _ in range(6):
+                await asyncio.sleep(0)
+            assert client.resumed == (at_click == "ready")
+            await restore()
+            if client.resumed:
+                assert "30 / 30 completed" in tree.text
+                assert "Continue review" not in tree.button_labels()
+            assert client.state["questions"][0]["answer"] == "At index date"
+            assert not any(m in {"prepare_intake", "start_run", "authorize_run"}
+                           for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
+
 def test_restores_request_and_shared_answer_across_audience_views(render, monkeypatch):
     client = IntakeClient(analyzed=True)
     tree, restore = setup(render, monkeypatch, client)

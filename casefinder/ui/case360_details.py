@@ -9,6 +9,111 @@ from nicegui import ui
 
 PAGE_CHARS = 12_000
 
+PAUSE_REASONS = {
+    "CONTEXT_LIMIT": "The session filled up. The next step needs a smaller context.",
+    "OUTPUT_LIMIT": "The reply reached its length limit. Completed checks are saved.",
+    "PROVIDER_TEMPORARY": "The model service is temporarily unavailable.",
+    "PARTIAL_RESPONSE": "Only part of the reply arrived. Its receipt must be checked.",
+    "UNKNOWN_CHARGE": "The last charge is unconfirmed. Its reservation is still held.",
+    "RESEARCHER_DECISION": "A study decision is needed. Check the open question.",
+    "REQUEST_BUDGET": "This request did not have enough funds for the previous step.",
+    "TESTER_BUDGET": "The total pilot budget could not cover the previous step.",
+    "CREDENTIALS": "Sign in again to resume this study.",
+    "INTERRUPTION": "The session ended before the review finished.",
+}
+
+
+def verified_progress(progress: dict) -> bool:
+    if not isinstance(progress, dict) or progress.get("schema") != "case360_study_progress/1":
+        return False
+    counts = [progress.get(key) for key in ("completed", "pending", "total")]
+    return (
+        not progress.get("unverified")
+        and all(type(n) is int and 0 <= n <= 10000 for n in counts)
+        and counts[0] + counts[1] == counts[2]
+    )
+
+
+def review_available(progress: dict, proof: dict) -> bool:
+    """Display permission only. The bridge verifies the checkpoint again on click."""
+    if not verified_progress(progress) or progress.get("next") != "review":
+        return False
+    budget = proof.get("budget") or {}
+    price = proof.get("next_reservation_usd", 0)
+    balance = budget.get("remaining_usd")
+    return bool(
+        progress["pending"] and not progress.get("stale")
+        and progress.get("pause") not in {"UNKNOWN_CHARGE", "RESEARCHER_DECISION"}
+        and proof.get("can_resume") is True
+        and proof.get("preserves_prior_charges") is True
+        and not proof.get("pending_review_receipt")
+        and not proof.get("code")
+        and re.fullmatch(r"[a-f0-9]{64}", str(proof.get("checkpoint_sha256")))
+        and budget.get("uncertain_reservation_usd") == 0
+        and all(type(v) in (int, float) and math.isfinite(v) for v in (price, balance))
+        and 0 <= price <= balance and balance > 0
+        and all(proof.get(f"{k}_requirements", progress[k]) == progress[k]
+                for k in ("completed", "pending", "total"))
+    )
+
+
+def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> None:
+    if not verified_progress(progress):
+        return
+    done, total = progress["completed"], progress["total"]
+    fraction = done / total if total else 0
+    available = resume is not None and not receipt and review_available(progress, proof)
+    pause = "UNKNOWN_CHARGE" if receipt else progress.get("pause")
+    if not receipt and proof.get("code") == "REVIEW_BUDGET_HOLD":
+        pause = "TESTER_BUDGET" if proof.get("budget_scope") == "tester" else "REQUEST_BUDGET"
+    with ui.column().classes("c360-card w-full gap-2"):
+        ui.label("SQL review" if progress.get("sql_saved") else "Study progress").classes(
+            "c360-card-title"
+        )
+        if total:
+            with ui.row().classes("w-full items-center justify-between"):
+                ui.label(f"{done} / {total} completed").classes("text-weight-medium")
+                ui.label(f"{fraction:.0%}").classes("text-primary")
+            ui.linear_progress(value=fraction, show_value=False).classes("w-full").props(
+                'rounded size="8px" aria-label="Requirements reviewed"'
+            )
+        if progress.get("sql_saved"):
+            ui.label("SQL draft saved").classes("text-weight-medium")
+        if progress.get("evidence"):
+            ui.label(f"Evidence preserved · {progress['evidence']} records")
+        if total:
+            ui.label(f"{progress['pending']} requirements remaining")
+        if available:
+            message = "Ready to continue. Your previous work has been saved."
+        elif progress.get("stale"):
+            message = "Study inputs changed. The affected checks need a new review."
+        elif pause in PAUSE_REASONS:
+            message = "Paused — " + PAUSE_REASONS[pause]
+        elif progress.get("next") == "inspect":
+            message = "Review recorded. Check the findings before using this SQL."
+        else:
+            message = "Your previous work has been saved."
+        ui.label(message).props("role=status aria-live=polite").classes("c360-detail-note")
+        with ui.row().classes("items-center"):
+            if resume is not None:
+                button = ui.button("Continue review", on_click=resume).props("unelevated no-caps")
+                if not available:
+                    button.disable()
+            if progress.get("sql_saved"):
+                ui.link("View SQL", "/case360/review")
+        with ui.expansion("View details").classes("w-full"):
+            ui.label(f"Study record v{progress['version']} · {progress['source_count']} sources")
+            ui.label(f"{progress['receipts']} cost records · {progress['blocked']} checks paused")
+            if progress.get("stale"):
+                ui.label(f"{progress['stale']} checks depend on changed inputs.")
+            price = proof.get("next_reservation_usd")
+            if type(price) in (int, float) and math.isfinite(price) and price > 0:
+                ui.label(f"The next group may reserve up to ${price:.2f} USD. "
+                         "Both limits are checked again before sending.")
+            if note := local_checkpoint_message(proof):
+                ui.label(note)
+            ui.label("A completed check can still report an issue. SQL is not executed here.")
+
 
 def local_checkpoint_message(proof: dict) -> str:
     """A local verification is never a promise to resume paid work."""
