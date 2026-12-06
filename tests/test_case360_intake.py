@@ -244,7 +244,9 @@ def test_restores_request_and_shared_answer_across_audience_views(render, monkey
 
 
 @pytest.mark.parametrize("outcome", ["ready", "refused_again", "unsettled", "history", "budget"])
-def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(render, monkeypatch, outcome):
+def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(
+    render, monkeypatch, outcome
+):
     class FirstReview(IntakeClient):
         started = outcome == "history"
         retries = 0
@@ -252,7 +254,9 @@ def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(re
         def view(self):
             view = super().view()
             if self.started:
-                view["execution_status"] = "COMPLETED" if self.retries and outcome == "ready" else "FAILED"
+                view["execution_status"] = (
+                    "COMPLETED" if self.retries and outcome == "ready" else "FAILED"
+                )
             return view
 
         async def request(self, method, params=None, **kwargs):
@@ -260,11 +264,18 @@ def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(re
                 self.started = True
             if method == "prepare_resume":
                 self.calls.append((method, params))
-                return {"can_resume": True, "checkpoint_sha256": "c" * 64,
-                        "reused_generation": True, "preserves_prior_charges": True,
-                        "mode": "resume_initial_review", "first_unsent_review": "review-lookup-1",
-                        "budget": {"uncertain_reservation_usd": 1 if outcome == "unsettled" else 0,
-                                   "remaining_usd": 0 if outcome == "budget" else 20}}
+                return {
+                    "can_resume": True,
+                    "checkpoint_sha256": "c" * 64,
+                    "reused_generation": True,
+                    "preserves_prior_charges": True,
+                    "mode": "resume_initial_review",
+                    "first_unsent_review": "review-lookup-1",
+                    "budget": {
+                        "uncertain_reservation_usd": 1 if outcome == "unsettled" else 0,
+                        "remaining_usd": 0 if outcome == "budget" else 20,
+                    },
+                }
             if method == "resume_run":
                 assert kwargs["request_id"] == "resume-" + "c" * 64
                 assert params["checkpoint_sha256"] == "c" * 64
@@ -275,10 +286,19 @@ def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(re
         async def artifact(self, run_id, reference):
             result = await super().artifact(run_id, reference)
             if self.started and reference["artifact_id"] == "result":
-                result.update(execution_status=self.view()["execution_status"], scope_confirmation_required=False,
-                              packages=[{"sql": "SELECT 1"}],
-                              ledger=[{"phase": "review-lookup-1", "charge_basis": "refused_before_send",
-                                       "not_sent": True, "charge_pico": 0}])
+                result.update(
+                    execution_status=self.view()["execution_status"],
+                    scope_confirmation_required=False,
+                    packages=[{"sql": "SELECT 1"}],
+                    ledger=[
+                        {
+                            "phase": "review-lookup-1",
+                            "charge_basis": "refused_before_send",
+                            "not_sent": True,
+                            "charge_pico": 0,
+                        }
+                    ],
+                )
             return result
 
     client = FirstReview(analyzed=True)

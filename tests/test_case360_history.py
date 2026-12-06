@@ -36,16 +36,30 @@ def test_unfunded_findings_distinguish_a_refusal_from_an_unconfirmed_charge():
 def test_shared_pilot_refusal_is_not_an_exhausted_request_or_a_retry():
     from casefinder.ui.case360_details import local_checkpoint_message
 
-    proof = {"can_resume": False, "code": "REVIEW_BUDGET_HOLD", "verified_checkpoint": True,
-             "completed_requirements": 0, "total_requirements": 12, "pending_requirements": 12,
-             "required_reservation_usd": 2.0, "budget_scope": "tester",
-             "budget": {"remaining_usd": 8.0, "uncertain_reservation_usd": 0}}
+    proof = {
+        "can_resume": False,
+        "code": "REVIEW_BUDGET_HOLD",
+        "verified_checkpoint": True,
+        "completed_requirements": 0,
+        "total_requirements": 12,
+        "pending_requirements": 12,
+        "required_reservation_usd": 2.0,
+        "budget_scope": "tester",
+        "budget": {"remaining_usd": 8.0, "uncertain_reservation_usd": 0},
+    }
     message = local_checkpoint_message(proof)
-    assert "0 of 12 requirements reviewed. 12 pending" in message and "total pilot budget" in message
+    assert (
+        "0 of 12 requirements reviewed. 12 pending" in message and "total pilot budget" in message
+    )
     assert "$2.00 reservation" in message and "never sent or charged" in message
     assert "Beta settings" in message and "$8.00 left" not in message
-    for invalid in ({"can_resume": True}, {"budget_scope": "other"}, {"budget_scope": "request"},
-                    {"required_reservation_usd": 0}, {"budget": {"remaining_usd": 8, "uncertain_reservation_usd": 1}}):
+    for invalid in (
+        {"can_resume": True},
+        {"budget_scope": "other"},
+        {"budget_scope": "request"},
+        {"required_reservation_usd": 0},
+        {"budget": {"remaining_usd": 8, "uncertain_reservation_usd": 1}},
+    ):
         assert not local_checkpoint_message({**proof, **invalid})
 
 

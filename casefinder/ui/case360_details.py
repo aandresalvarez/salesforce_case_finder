@@ -24,20 +24,30 @@ def local_checkpoint_message(proof: dict) -> str:
             return ""
         quoted, balance = proof.get("required_reservation_usd"), budget.get("remaining_usd")
         scope = proof.get("budget_scope", "request")
-        if (scope not in ("request", "tester")
-                or not all(type(n) in (int, float) and 0 <= n <= 10000 and math.isfinite(n)
-                           for n in (balance, quoted)) or not quoted or (scope == "request" and quoted <= balance)
-                or budget.get("uncertain_reservation_usd") != 0):
+        if (
+            scope not in ("request", "tester")
+            or not all(
+                type(n) in (int, float) and 0 <= n <= 10000 and math.isfinite(n)
+                for n in (balance, quoted)
+            )
+            or not quoted
+            or (scope == "request" and quoted <= balance)
+            or budget.get("uncertain_reservation_usd") != 0
+        ):
             return ""
         if scope == "tester":
-            return (f"Review paused. {done} of {total} requirements reviewed. {pending} pending. "
-                    f"The next check needed a ${quoted:.2f} reservation. Your total pilot budget was "
-                    "already used or reserved. That check was never sent or charged. "
-                    "Review usage in Beta settings. The saved SQL is available for review.")
-        return (f"Review paused. {done} of {total} requirements reviewed. {pending} pending. "
-                f"The next check needed a ${quoted:.2f} reservation. This request had "
-                f"${balance:.2f} left. That check was never sent or charged. "
-                "The saved SQL is available for review.")
+            return (
+                f"Review paused. {done} of {total} requirements reviewed. {pending} pending. "
+                f"The next check needed a ${quoted:.2f} reservation. Your total pilot budget was "
+                "already used or reserved. That check was never sent or charged. "
+                "Review usage in Beta settings. The saved SQL is available for review."
+            )
+        return (
+            f"Review paused. {done} of {total} requirements reviewed. {pending} pending. "
+            f"The next check needed a ${quoted:.2f} reservation. This request had "
+            f"${balance:.2f} left. That check was never sent or charged. "
+            "The saved SQL is available for review."
+        )
     if proof.get("code") != "CHECKPOINT_READ_ONLY":
         return ""
     if proof.get("mode") == "resume_confirmed_planning":
