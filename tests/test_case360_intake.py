@@ -243,6 +243,66 @@ def test_restores_request_and_shared_answer_across_audience_views(render, monkey
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("outcome", ["ready", "refused_again", "unsettled", "history", "budget"])
+def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(render, monkeypatch, outcome):
+    class FirstReview(IntakeClient):
+        started = outcome == "history"
+        retries = 0
+
+        def view(self):
+            view = super().view()
+            if self.started:
+                view["execution_status"] = "COMPLETED" if self.retries and outcome == "ready" else "FAILED"
+            return view
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "start_run":
+                self.started = True
+            if method == "prepare_resume":
+                self.calls.append((method, params))
+                return {"can_resume": True, "checkpoint_sha256": "c" * 64,
+                        "reused_generation": True, "preserves_prior_charges": True,
+                        "mode": "resume_initial_review", "first_unsent_review": "review-lookup-1",
+                        "budget": {"uncertain_reservation_usd": 1 if outcome == "unsettled" else 0,
+                                   "remaining_usd": 0 if outcome == "budget" else 20}}
+            if method == "resume_run":
+                assert kwargs["request_id"] == "resume-" + "c" * 64
+                assert params["checkpoint_sha256"] == "c" * 64
+                self.retries += 1
+                assert self.retries == 1
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if self.started and reference["artifact_id"] == "result":
+                result.update(execution_status=self.view()["execution_status"], scope_confirmation_required=False,
+                              packages=[{"sql": "SELECT 1"}],
+                              ledger=[{"phase": "review-lookup-1", "charge_basis": "refused_before_send",
+                                       "not_sent": True, "charge_pico": 0}])
+            return result
+
+    client = FirstReview(analyzed=True)
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    monkeypatch.setattr(flow, "render_result", lambda *args: flow.ui.label("Verified draft"))
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            if outcome != "history":
+                press(tree, "Confirm summary and build SQL")
+                for _ in range(8):
+                    await asyncio.sleep(0)
+            assert "Verified draft" in tree.text
+            assert client.retries == int(outcome in {"ready", "refused_again"})
+            assert any(c == "prepare_resume" for c, _ in client.calls)
+            await restore()
+            assert client.retries == int(outcome in {"ready", "refused_again"})
+            assert client.state["questions"][0]["answer"] == "At admission"
+    asyncio.run(check())
+
+
 def test_blocking_answer_prevents_sql_and_saved_scope_build_uses_remaining_budget(
     render, monkeypatch
 ):
@@ -681,6 +741,7 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
             for _ in range(2):
                 await restore()
                 assert "SQL review paused at group 2" in tree.text
+                assert "Reference abcdef0123456789" in tree.text
                 assert "$5.96 USD is reserved" in tree.text
                 if later_attempt:
                     assert "original draft is out of date" in tree.text
@@ -700,7 +761,8 @@ def test_pending_review_keeps_draft_and_checks_receipt_without_redispatch(
                 assert "V2 is the current SQL draft" not in tree.text
                 assert "will not send it again" in tree.text
         assert client.state["questions"][0]["answer"] == "At admission"
-        assert [m for m, _ in client.calls].count("prepare_resume") == 2
+        # Two read-only probes on restore and two explicit refreshes.
+        assert [m for m, _ in client.calls].count("prepare_resume") == 4
         assert not any(m in {"resume_run", "prepare_intake", "authorize_run", "start_run"}
                        for m, _ in client.calls)
 
