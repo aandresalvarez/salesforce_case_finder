@@ -835,6 +835,11 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
                         ui.code(delivery.get("sql", delivery.get("sql_template", "")),
                                 language="sql")
                     _json(package.get("unresolved_requirements", []))
+                    if index + 1 < len(result["packages"]):
+                        from .case360_compare import render_comparison
+
+                        render_comparison(result["packages"][-index - 2], package,
+                                          source="the previous draft")
         with ui.tab_panel("Checks"):
             ui.label("Compilation, semantic tests and coverage are separate evidence.")
             for index, validation in enumerate(result.get("validations", [])):

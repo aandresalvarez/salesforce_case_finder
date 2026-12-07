@@ -9,7 +9,7 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --python 3.13 ./casefinder-2.2.3rc5-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc6-py3-none-any.whl
 casefinder
 ```
 
@@ -42,4 +42,5 @@ Each tester starts with **USD 500 total** on this computer and **USD 50 per requ
 - If you see **Review incomplete**, you can read the saved SQL. Use **Reload saved versions** to check the local records again. This button does not start a new analysis.
 - If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
+- Select **Compare SQL** on a saved revision or a later author draft. Check the cohort and each added, removed or changed output. Changing the study list can change the cohort even when the SQL is identical.
 - Use **Analyst feedback** on the request to record what needs to change. Include the affected requirement and the expected behavior. Keep patient identifiers out of feedback.

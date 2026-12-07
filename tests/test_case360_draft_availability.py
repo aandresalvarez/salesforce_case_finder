@@ -116,3 +116,38 @@ def test_rejected_change_explains_evidence_loss_only_for_the_matching_draft(rend
     assert repair_notice({**result, "execution_status": "COMPLETED"}) is None
     result["packages"][-1]["package_sha256"] = "e" * 64
     assert repair_notice(result) is None
+
+
+def test_comparison_is_local_and_preserves_the_saved_source_and_its_deliveries(render):
+    from copy import deepcopy
+
+    from casefinder.ui.case360_compare import render_comparison
+
+    _, result, history = drafts()
+    source, revised = result["packages"][0], history["records"][0]
+    revised["additional_sql"] = [{"label": "events", "sql": "SELECT 314"}]
+    snapshot = deepcopy((source, revised))
+    tree = render(render_comparison, source, revised, source="the source draft")
+    assert not tree.of_type("Code")
+    with tree.client:
+        tree.press(next(b for b in tree.buttons() if b.text.startswith("Compare SQL")))
+        assert "summary · Removed" in tree.text and "events · Added" in tree.text
+        diffs = [c.content for c in tree.of_type("Code")]
+        assert len(diffs) == 3
+        assert "-" + FIRST in diffs[0] and "+" + NEXT in diffs[0]
+        assert "-SELECT 42" in diffs[1] and "+SELECT 314" in diffs[2]
+        tree.press(next(b for b in tree.buttons() if b.text == "Close comparison"))
+        assert not tree.of_type("Code")
+    assert (source, revised) == snapshot
+
+
+def test_comparison_separates_a_list_change_from_a_sql_change(render):
+    from casefinder.ui.case360_compare import render_comparison
+
+    _, result, _ = drafts()
+    source = result["packages"][0]
+    changed = {**source, "input": "new list"}
+    tree = render(render_comparison, source, changed, source="the previous draft")
+    with tree.client:
+        tree.press(next(b for b in tree.buttons() if b.text.startswith("Compare SQL")))
+        assert "The SQL is identical" in tree.text and not tree.of_type("Code")

@@ -462,6 +462,10 @@ def render_versions(
                                         active_list=active_list,
                                         review_error=review_errors.get(record["revision"]),
                                         on_validation=on_validation)
+                        from .case360_compare import render_comparison
+
+                        render_comparison(parent, record, source="the source draft")
+
             def select_version() -> None:
                 try:
                     show()
