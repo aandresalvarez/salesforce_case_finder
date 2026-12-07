@@ -1357,3 +1357,75 @@ def test_pending_source_receipt_persists_on_reopen_and_two_continue_clicks(rende
         assert not any(m in {'authorize_run', 'probe_run', 'start_run'} for m, _ in client.calls)
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("handoff,stale", [(False, True), (True, True), (True, False)])
+def test_scope_changes_keep_prior_sql_visible_without_inheriting_its_review(
+        render, monkeypatch, handoff, stale):
+    saved = "WITH encounters AS (SELECT 1 AS id) SELECT id FROM encounters"
+
+    class ScopeClient(IntakeClient):
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(execution_status="COMPLETED", quality_status="HOLD",
+                              packages=[{"package_sha256": "4" * 64,
+                                         "package": {"cohort": {"sql": saved}}}],
+                              scope_confirmation_required=False)
+            return result
+
+    client = ScopeClient(analyzed=True)
+    client.state.update(revision=2, analysis_stale=stale)
+    if handoff:
+        client.state["review_scope_handoff"] = {"token": "saved"}
+    client.state["questions"][0].update(answer="At admission", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                assert "This SQL belongs to the earlier scope." in tree.text
+                assert [node.content for node in tree.of_type("Code")].count(saved) == 1
+                assert ("Build from the saved SQL and study decision" in tree.button_labels()
+                        ) == (handoff and not stale)
+                assert "Pilot review hold closed" not in tree.text
+            assert not any(m in {"authorize_run", "start_run", "resume_run", "intake_update"}
+                           for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
+def test_verified_sql_survives_intake_loss_after_result_arrives(render, monkeypatch):
+    saved = "WITH visits AS (SELECT 1 AS event) SELECT event FROM visits"
+
+    class Disconnected(IntakeClient):
+        loads = 0
+
+        async def artifact(self, run_id, reference):
+            if reference["artifact_id"] == "intake":
+                self.loads += 1
+                if self.loads > 1:
+                    raise TimeoutError("intake unavailable")
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(execution_status="COMPLETED", quality_status="HOLD",
+                              packages=[{"package": {"cohort": {"sql": saved}}}])
+            return result
+
+    client = Disconnected(analyzed=True)
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            await restore()
+            assert client.loads == 2
+            assert "Review status pending" in tree.text
+            assert [node.content for node in tree.of_type("Code")].count(saved) == 1
+            actions = {"Continue saved review", "Validate SQL (dry run)"}
+            assert not set(tree.button_labels()) & actions
+            assert all(m in {"intake_get", "get_run"} for m, _ in client.calls)
+
+    asyncio.run(check())

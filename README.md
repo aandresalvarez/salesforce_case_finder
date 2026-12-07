@@ -40,7 +40,16 @@ Select **Case 360 Beta** in the sidebar to open your installed beta with one
 click. Use **Settings → Manage beta installation** to install or update the
 private pilot ZIP supplied by the pilot owner. The public wheel includes the
 menu entry; the ZIP includes the pilot runtime and documentation. See the
-[beta installation guide](CASE360-INSTALL.md).
+[beta installation guide](CASE360-INSTALL.md) and the
+[analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
+
+Open a request in **History and clean data** to inspect its saved SQL while a
+review is pending. A rejected correction leaves the existing SQL in place.
+When checks are unavailable the beta labels the draft for review and lets you
+reload the saved versions without requesting a new draft.
+You can switch requests while a local check is running. Reopen the original
+request to see its findings. **Retry saved checks** reads the local evidence
+again without asking the model to generate or review SQL.
 
 Updating Case Finder preserves personal views, settings and existing beta
 requests. The beta retains the requests, attachments and meeting notes you add
@@ -116,7 +125,7 @@ cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any
 ```
 
 The private pilot owner supplies the candidate wheel
-`casefinder-2.2.3rc5-py3-none-any.whl` and the companion ZIP for your system.
+`casefinder-2.2.3rc7-py3-none-any.whl` and the companion ZIP for your system.
 Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
 [Private pilot setup](CASE360-INSTALL.md)
 

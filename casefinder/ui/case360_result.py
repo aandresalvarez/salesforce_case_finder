@@ -12,9 +12,13 @@ from nicegui import ui
 
 from ..case360 import preferences, session
 from .case360_details import render_json
+from .case360_patient_checks import render_patient_checks
 
 
 def saved_stop_reason(reason: str) -> str:
+    if reason.removeprefix("Error: ").startswith("Repair proposal was not accepted"):
+        return ("The proposed correction did not pass verification. "
+                "Your saved SQL is unchanged. Review the checks before using it.")
     if reason in {
         "CREDENTIAL_WINDOW_TOO_SHORT", "GOOGLE_CLI_SIGN_IN_REQUIRED", "GOOGLE_ADC_SIGN_IN_REQUIRED",
     }:
@@ -24,6 +28,41 @@ def saved_stop_reason(reason: str) -> str:
             "Your completed work is saved."
         )
     return reason
+
+
+def repair_notice(result: dict) -> str | None:
+    """Do not display old repair findings against a different SQL or scope."""
+    hold = result.get("repair_hold")
+    packages = result.get("packages")
+    if (not isinstance(hold, dict) or hold.get("schema") != "case360_repair_hold/1"
+            or not packages or result.get("execution_status") not in {"FAILED", "INTERRUPTED"}):
+        return None
+    parent = packages[-1].get("package_sha256")
+    contract = result.get("contract")
+    if not isinstance(contract, dict) or not isinstance(parent, str):
+        return None
+    raw = json.dumps(contract, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if (not re.fullmatch("[a-f0-9]{64}", parent) or hold.get("base_package_sha256") != parent
+            or hold.get("contract_sha256") != hashlib.sha256(raw.encode()).hexdigest()):
+        return None
+    passed, lost = hold.get("lost_pass"), hold.get("no_longer_testable")
+    if any(type(n) is not int or n < 0 for n in (passed, lost)):
+        return None
+    details = ["The proposed correction was not applied. Your saved SQL is unchanged."]
+    if passed:
+        details.append(f"The proposal lost confirmation for {passed} previously passing " +
+                       ("check." if passed == 1 else "checks."))
+    if lost:
+        details.append(f"The beta could no longer test {lost} earlier " +
+                       ("failure." if lost == 1 else "failures."))
+    if hold.get("selection_unverified") is True:
+        details.append("The change to who qualifies could not be verified. "
+                       "Check the cohort filters and supporting evidence.")
+    elif hold.get("unchanged") is True:
+        details.append("The proposal repeated the existing SQL and inputs.")
+    else:
+        details.append("Review the checks and outstanding requirements.")
+    return " ".join(details)
 
 
 def partial_requirements(result: dict) -> list[str]:
@@ -79,6 +118,7 @@ def render_first_draft(result: dict) -> None:
     package = result["packages"][0]
     _show_partial(result)
     ui.label("First SQL draft · independent review pending")
+    render_patient_checks(result)
     ui.code(package["package"]["cohort"]["sql"], language="sql")
     for delivery in package.get("deliveries", []):
         if delivery.get("sql"):
@@ -216,6 +256,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
     panel = ui.column().classes("w-full gap-2")
 
     async def load() -> None:
+        if panel.is_deleted:
+            return
         panel.clear()
         with panel:
             message = ui.label("Checking the saved SQL and its evidence…").props("role=status")
@@ -223,12 +265,20 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             saved = await client.request("review_saved_sql", {
                 "artifact_sha256": reference["sha256"], "package_sha256": package["package_sha256"],
             }, run_id=run_id)
+            # Navigation removes the panel. A newer check also removes this
+            # particular message, even when it reuses the same panel.
+            if message.is_deleted:
+                return
             record = await client.artifact(run_id, saved["artifact"])
             sql_hash = verified_saved_review(record, run_id, package, reference)
         except (RuntimeError, ValueError, OSError, TimeoutError) as error:
+            if message.is_deleted:
+                return
             message.text = "Could not verify the saved SQL review. " + str(error)
             with panel:
                 ui.button("Retry saved checks", on_click=load)
+            return
+        if message.is_deleted:
             return
         message.text = ("Saved SQL review · Hold" if record["status"] == "HOLD"
                         else "Saved SQL review · Saved study checks passed")
@@ -237,9 +287,10 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             rows = record["requirements"]
             tested = sum(r["status"] == "saved study checks passed" for r in rows)
             failed = sum(r["status"] == "failed check" for r in rows)
-            ui.label(f"SQL version {package['version']} · {len(rows)} requirements. "
-                     f"{tested} passed their saved study checks, {failed} failed a check "
-                     f"and {len(rows)-tested-failed} need more evidence.")
+            unit = "requirement" if len(rows) == 1 else "requirements"
+            pending = len(rows) - tested - failed
+            ui.label(f"SQL version {package['version']} · {len(rows)} {unit} · "
+                     f"{tested} passed · {failed} failed · {pending} awaiting evidence")
             register = record["cohort_register"]
             if record["study_list"] and register["parameters"] and register["valid"]:
                 ui.label("The attached study list is registered for this SQL.")
@@ -257,7 +308,7 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             # The local review may supplement an older report with the draft's
             # own evidence. Keep the existing warnings until verification succeeds.
             recovered = record.get("condition_contrasts")
-            if (isinstance(recovered, dict) and recovered != current and
+            if (not notices.is_deleted and isinstance(recovered, dict) and recovered != current and
                     recovered.get("schema") == "case360_condition_contrasts/1"):
                 notices.clear()
                 with notices:
@@ -710,11 +761,17 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
         ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
         ui.label("Experimental draft for human review. Compilation is not approval.")
+        render_patient_checks(result)
     if result.get("stop_reason") and not sources and not (
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
     ):
-        ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
+        notice = repair_notice(result)
+        if notice:
+            ui.label("Correction on hold").classes("cf-h2")
+            ui.label(notice).classes("text-amber-900")
+        else:
+            ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
     if result.get("archived_read_only"):
         ui.label("Archived SQL · Review paused").classes("cf-h2")
         ui.label("A saved decision stays with this request. The draft is unchanged. "
@@ -789,6 +846,11 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
                         ui.code(delivery.get("sql", delivery.get("sql_template", "")),
                                 language="sql")
                     _json(package.get("unresolved_requirements", []))
+                    if index + 1 < len(result["packages"]):
+                        from .case360_compare import render_comparison
+
+                        render_comparison(result["packages"][-index - 2], package,
+                                          source="the previous draft")
         with ui.tab_panel("Checks"):
             ui.label("Compilation, semantic tests and coverage are separate evidence.")
             for index, validation in enumerate(result.get("validations", [])):
