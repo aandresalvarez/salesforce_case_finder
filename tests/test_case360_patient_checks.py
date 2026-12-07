@@ -159,3 +159,31 @@ def test_open_from_history_while_review_is_running_shows_same_check_twice(render
                 assert first["packages"][0]["package"]["cohort"]["sql"] in tree.text
 
     asyncio.run(reopen())
+
+
+def test_site_checks_and_incomplete_catalog_warnings_survive_reopening(render):
+    saved = _saved("PASS")
+    row = saved["independent_controls"]["reports"][0]
+    row.pop("report_sha256")
+    original = row["results"][0]
+    row["status"] = "UNKNOWN"
+    row["results"] = [
+        {**original, "site": site, "identity_checked": True} for site in ("SHC", "LPCH")
+    ] + [
+        {
+            **original,
+            "criterion": "Enrolled versus withdrawn",
+            "status": "UNKNOWN",
+            "reason": "EXAMPLE_CONTRADICTION",
+        }
+    ]
+    row["report_sha256"] = _digest(row)
+    for view in (saved, json.loads(json.dumps(saved))):
+        page = render(render_first_draft, view).text
+        assert "SHC · Include" in page and "LPCH · Include" in page
+        assert "supplied visit date matched" in page
+        assert "2 matched · 0 failed · 1 unverified" in page
+        assert "Catalog examples needing review · 1" in page
+        assert "Confirm the local mapping" in page
+        assert "This draft failed" not in page
+        assert "SELECT id FROM loans" in page
