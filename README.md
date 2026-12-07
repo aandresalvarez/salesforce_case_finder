@@ -47,6 +47,9 @@ Open a request in **History and clean data** to inspect its saved SQL while a
 review is pending. A rejected correction leaves the existing SQL in place.
 When checks are unavailable the beta labels the draft for review and lets you
 reload the saved versions without requesting a new draft.
+You can switch requests while a local check is running. Reopen the original
+request to see its findings. **Retry saved checks** reads the local evidence
+again without asking the model to generate or review SQL.
 
 Updating Case Finder preserves personal views, settings and existing beta
 requests. The beta retains the requests, attachments and meeting notes you add

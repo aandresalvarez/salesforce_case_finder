@@ -256,6 +256,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
     panel = ui.column().classes("w-full gap-2")
 
     async def load() -> None:
+        if panel.is_deleted:
+            return
         panel.clear()
         with panel:
             message = ui.label("Checking the saved SQL and its evidence…").props("role=status")
@@ -263,12 +265,20 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             saved = await client.request("review_saved_sql", {
                 "artifact_sha256": reference["sha256"], "package_sha256": package["package_sha256"],
             }, run_id=run_id)
+            # Navigation removes the panel. A newer check also removes this
+            # particular message, even when it reuses the same panel.
+            if message.is_deleted:
+                return
             record = await client.artifact(run_id, saved["artifact"])
             sql_hash = verified_saved_review(record, run_id, package, reference)
         except (RuntimeError, ValueError, OSError, TimeoutError) as error:
+            if message.is_deleted:
+                return
             message.text = "Could not verify the saved SQL review. " + str(error)
             with panel:
                 ui.button("Retry saved checks", on_click=load)
+            return
+        if message.is_deleted:
             return
         message.text = ("Saved SQL review · Hold" if record["status"] == "HOLD"
                         else "Saved SQL review · Saved study checks passed")
@@ -277,9 +287,10 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             rows = record["requirements"]
             tested = sum(r["status"] == "saved study checks passed" for r in rows)
             failed = sum(r["status"] == "failed check" for r in rows)
-            ui.label(f"SQL version {package['version']} · {len(rows)} requirements. "
-                     f"{tested} passed their saved study checks, {failed} failed a check "
-                     f"and {len(rows)-tested-failed} need more evidence.")
+            unit = "requirement" if len(rows) == 1 else "requirements"
+            pending = len(rows) - tested - failed
+            ui.label(f"SQL version {package['version']} · {len(rows)} {unit} · "
+                     f"{tested} passed · {failed} failed · {pending} awaiting evidence")
             register = record["cohort_register"]
             if record["study_list"] and register["parameters"] and register["valid"]:
                 ui.label("The attached study list is registered for this SQL.")
@@ -297,7 +308,7 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             # The local review may supplement an older report with the draft's
             # own evidence. Keep the existing warnings until verification succeeds.
             recovered = record.get("condition_contrasts")
-            if (isinstance(recovered, dict) and recovered != current and
+            if (not notices.is_deleted and isinstance(recovered, dict) and recovered != current and
                     recovered.get("schema") == "case360_condition_contrasts/1"):
                 notices.clear()
                 with notices:
