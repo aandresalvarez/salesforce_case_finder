@@ -12,6 +12,7 @@ from nicegui import ui
 
 from ..case360 import preferences, session
 from .case360_details import render_json
+from .case360_patient_checks import render_patient_checks
 
 
 def saved_stop_reason(reason: str) -> str:
@@ -79,6 +80,7 @@ def render_first_draft(result: dict) -> None:
     package = result["packages"][0]
     _show_partial(result)
     ui.label("First SQL draft · independent review pending")
+    render_patient_checks(result)
     ui.code(package["package"]["cohort"]["sql"], language="sql")
     for delivery in package.get("deliveries", []):
         if delivery.get("sql"):
@@ -710,6 +712,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
         ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
         ui.label("Experimental draft for human review. Compilation is not approval.")
+        render_patient_checks(result)
     if result.get("stop_reason") and not sources and not (
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
