@@ -16,6 +16,9 @@ from .case360_patient_checks import render_patient_checks
 
 
 def saved_stop_reason(reason: str) -> str:
+    if reason.removeprefix("Error: ").startswith("Repair proposal was not accepted"):
+        return ("The proposed correction did not pass verification. "
+                "Your saved SQL is unchanged. Review the checks before using it.")
     if reason in {
         "CREDENTIAL_WINDOW_TOO_SHORT", "GOOGLE_CLI_SIGN_IN_REQUIRED", "GOOGLE_ADC_SIGN_IN_REQUIRED",
     }:
@@ -25,6 +28,41 @@ def saved_stop_reason(reason: str) -> str:
             "Your completed work is saved."
         )
     return reason
+
+
+def repair_notice(result: dict) -> str | None:
+    """Do not display old repair findings against a different SQL or scope."""
+    hold = result.get("repair_hold")
+    packages = result.get("packages")
+    if (not isinstance(hold, dict) or hold.get("schema") != "case360_repair_hold/1"
+            or not packages or result.get("execution_status") not in {"FAILED", "INTERRUPTED"}):
+        return None
+    parent = packages[-1].get("package_sha256")
+    contract = result.get("contract")
+    if not isinstance(contract, dict) or not isinstance(parent, str):
+        return None
+    raw = json.dumps(contract, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    if (not re.fullmatch("[a-f0-9]{64}", parent) or hold.get("base_package_sha256") != parent
+            or hold.get("contract_sha256") != hashlib.sha256(raw.encode()).hexdigest()):
+        return None
+    passed, lost = hold.get("lost_pass"), hold.get("no_longer_testable")
+    if any(type(n) is not int or n < 0 for n in (passed, lost)):
+        return None
+    details = ["The proposed correction was not applied. Your saved SQL is unchanged."]
+    if passed:
+        details.append(f"The proposal lost confirmation for {passed} previously passing " +
+                       ("check." if passed == 1 else "checks."))
+    if lost:
+        details.append(f"The beta could no longer test {lost} earlier " +
+                       ("failure." if lost == 1 else "failures."))
+    if hold.get("selection_unverified") is True:
+        details.append("The change to who qualifies could not be verified. "
+                       "Check the cohort filters and supporting evidence.")
+    elif hold.get("unchanged") is True:
+        details.append("The proposal repeated the existing SQL and inputs.")
+    else:
+        details.append("Review the checks and outstanding requirements.")
+    return " ".join(details)
 
 
 def partial_requirements(result: dict) -> list[str]:
@@ -717,7 +755,12 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
     ):
-        ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
+        notice = repair_notice(result)
+        if notice:
+            ui.label("Correction on hold").classes("cf-h2")
+            ui.label(notice).classes("text-amber-900")
+        else:
+            ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
     if result.get("archived_read_only"):
         ui.label("Archived SQL · Review paused").classes("cf-h2")
         ui.label("A saved decision stays with this request. The draft is unchanged. "

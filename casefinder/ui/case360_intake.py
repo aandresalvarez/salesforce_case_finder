@@ -38,6 +38,7 @@ from .case360_result import (
     partial_requirements,
     pending_filter_sources,
     render_result,
+    repair_notice,
     saved_stop_reason,
 )
 from .case360_sql_revisions import matching_validation, verified_revisions
@@ -183,6 +184,8 @@ def interrupted_source_review(result: dict) -> bool:
 
 
 def interrupted_sql_status(result: dict) -> str:
+    if repair_notice(result):
+        return "Correction on hold. Your saved draft is available below for review."
     if "EXTERNAL_INPUT_NOT_IN_CONTRACT:" in str(result.get("stop_reason") or ""):
         return ("The original draft needs a correction. It uses input values outside the "
                 "confirmed scope. Review the study questions and saved SQL below.")
@@ -270,6 +273,7 @@ def render(*, run_id: str | None = None) -> None:
                 decisions = ui.column().classes("w-full gap-3")
                 scope = ui.column().classes("w-full gap-3")
                 recovery = ui.column().classes("w-full gap-3")
+                scope_notice = ui.column().classes("w-full gap-1")
                 output = ui.column().classes("c360-output")
             with ui.column().classes("c360-side"):
                 with ui.column().classes("c360-card"):
@@ -1095,15 +1099,24 @@ def render(*, run_id: str | None = None) -> None:
         )
         result = model["result"] or {}
         analysis = state.get("analysis") or {}
+        scope_notice.clear()
         if result.get("packages") and state["revision"] > analysis.get(
             "intake_revision", state["revision"]
         ):
-            output.clear()
-            with output:
+            # A decision saved during review also advances the intake revision.
+            # Keep its bridge-verified handoff and prior draft together. Arbitrary
+            # edits must not inherit the previous scope's review actions.
+            with scope_notice:
                 ui.label(
-                    "The scope has changed. Earlier SQL and checks remain in history; "
-                    "confirm the updated scope to generate a new version."
-                ).classes("c360-detail-note")
+                    "The scope has changed. This SQL belongs to the earlier scope. "
+                    "Review the changes before building a new version."
+                ).classes("text-amber-900 font-medium")
+            if state.get("analysis_stale") or not state.get("review_scope_handoff"):
+                from .case360_sql_revisions import render_saved_drafts
+
+                output.clear()
+                with output:
+                    render_saved_drafts(result, [])
         busy(model["busy"])
 
     async def inspect(view: dict, *, active_build: bool = False) -> None:
@@ -1111,6 +1124,7 @@ def render(*, run_id: str | None = None) -> None:
         model["view"] = view
         if view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}:
             recovery.clear()
+            scope_notice.clear()
             output.clear()
             with output:
                 ui.label(
@@ -1152,6 +1166,15 @@ def render(*, run_id: str | None = None) -> None:
             return
         result = await c.client.artifact(c.run_id, view["artifact"])
         model["result"] = result
+        # The bound result is already verified. Keep a read-only copy on screen
+        # while the intake, checkpoint, budget and optional reviews are read.
+        if result.get("packages"):
+            from .case360_sql_revisions import render_saved_drafts
+
+            output.clear()
+            with output:
+                ui.label("Saved draft · Review status pending").classes("cf-h2")
+                render_saved_drafts(result, [])
         await c.load(c.run_id)
         model["restoring"] = True
         request.value = c.state["original_text"]

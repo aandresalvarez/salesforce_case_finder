@@ -35,3 +35,11 @@ Each tester starts with **USD 500 total** on this computer and **USD 50 per requ
 - Open **History and clean data** to reopen a saved request. Choose **Retry and continue** or **Continue saved review** when offered.
 - If sign-in expires, renew it with the same terminal command. Go to **Beta settings → Sign in and tester setup**, select **Reconnect my gcloud account**, then check access.
 - If an access check fails, use the resource name shown to request access for your account. Your terminal credentials stay with Google Cloud CLI. Case 360 keeps requests, answers, settings and budget history locally through an update.
+
+
+## Review a saved draft
+
+- If you see **Review incomplete**, you can read the saved SQL. Use **Reload saved versions** to check the local records again. This button does not start a new analysis.
+- If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
+- After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
+- Use **Analyst feedback** on the request to record what needs to change. Include the affected requirement and the expected behavior. Keep patient identifiers out of feedback.

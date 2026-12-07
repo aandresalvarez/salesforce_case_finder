@@ -21,6 +21,10 @@ def verified_revisions(history: dict, result: dict, reference: dict) -> list[dic
         if (record.get("revision") != index
                 or record.get("schema") != "case360_sql_review_revision/1"
                 or hashlib.sha256(record["sql"].encode()).hexdigest() != record["sql_sha256"]
+                or not isinstance(record.get("additional_sql", []), list)
+                or any(not isinstance(item, dict) or not isinstance(item.get("sql"), str)
+                       or not isinstance(item.get("label"), str)
+                       for item in record.get("additional_sql", []))
                 or record.get("execution_status") != "NOT_EXECUTED"
                 or record.get("dry_run_status") != "NOT_RUN"
                 or record.get("inherited_validation") is not False):
@@ -278,20 +282,78 @@ def render_membership_questions(check: dict, submit) -> None:
     button = ui.button(action, on_click=save).props("unelevated no-caps")
 
 
+_PANEL_ERRORS = (RuntimeError, ValueError, OSError, KeyError, TypeError, AttributeError, IndexError)
+
+
+def render_saved_drafts(result: dict, records: list[dict]) -> None:
+    """Read-only SQL from the verified result and any verified revision history.
+
+    The result is already bound to its artifact by the bridge. Do not offer actions,
+    infer a latest revision, or inherit validation before the other artifacts load.
+    """
+    for record in reversed(records):
+        label = record.get("label") or "Saved revision"
+        with ui.expansion(label, value=record is records[-1]).classes("w-full"):
+            ui.code(record["sql"], language="sql").classes("w-full")
+            for item in record.get("additional_sql") or []:
+                ui.label(item.get("label") or "Additional query")
+                ui.code(item["sql"], language="sql").classes("w-full")
+    packages = result.get("packages") or []
+    for index, package in reversed(list(enumerate(packages, 1))):
+        cohort = (package.get("package") or {}).get("cohort") or {}
+        if not cohort.get("sql"):
+            continue
+        title = "First SQL draft" if index == 1 else f"Author draft {index}"
+        with ui.expansion(title, value=not records and index == len(packages)).classes("w-full"):
+            ui.code(cohort["sql"], language="sql").classes("w-full")
+            for item in package.get("deliveries") or []:
+                if item.get("sql"):
+                    ui.label(item.get("domain_id") or item.get("id") or "Delivery")
+                    ui.code(item["sql"], language="sql").classes("w-full")
+
+
 def render_versions(
     result: dict, run_id: str, reference: dict, original: Callable[[], None],
     on_latest_validation: Callable[[dict, dict | None], None] | None = None,
 ) -> None:
     host = ui.column().classes("w-full")
 
-    async def load() -> None:
+    def fallback(records: list[dict], reason: str) -> None:
+        if host.is_deleted:
+            return
         host.clear()
+        with host:
+            ui.label("Review incomplete · " + reason).classes("cf-h2")
+            ui.label("You can inspect the saved SQL below. Newer versions or checks may "
+                     "be unavailable. Verify the review before using this draft.")
+            ui.button("Reload saved versions", on_click=load)
+            if result.get("packages"):
+                render_saved_drafts(result, records)
+            else:
+                original()
+
+    loading = False
+
+    async def load() -> None:
+        nonlocal loading
+        if loading or host.is_deleted:
+            return
+        loading = True
+        try:
+            await populate(retry=True)
+        finally:
+            loading = False
+
+    async def populate(*, retry: bool) -> None:
+        records = []
+        reason = "Could not verify saved versions."
         try:
             client = session.client()
             view = await client.request("get_run", run_id=run_id)
             ref = view.get("sql_revisions_artifact")
             records = (verified_revisions(await client.artifact(run_id, ref), result, reference)
                        if ref else [])
+            reason = "Could not verify saved checks."
             checks_ref = view.get("sql_validations_artifact")
             validations = (await client.artifact(run_id, checks_ref)) if checks_ref else None
             reviews = {}
@@ -309,6 +371,7 @@ def render_versions(
                 on_latest_validation(records[-1], matching_validation(records[-1], validations))
             params = {"revision": version, "artifact_sha256": reference["sha256"],
                       "token": None, "answers": []}
+            reason = "Could not verify saved study decisions."
             check = {"status": "none"}
             if (result.get("packages")
                     and "review_membership" in getattr(client, "capabilities", ())):
@@ -317,14 +380,21 @@ def render_versions(
                     check = await client.request("review_membership",
                                                  {**params, "token": check["token"]}, run_id=run_id)
                 if check.get("revision", version) != version:
-                    await load()
+                    if retry and not host.is_deleted:
+                        await populate(retry=False)
+                    else:
+                        fallback(records, "Saved versions changed during loading.")
                     return
-        except (RuntimeError, ValueError, OSError, TimeoutError) as error:
-            with host:
-                ui.label("Could not load SQL versions: " + str(error))
-                ui.button("Reload saved versions", on_click=load)
-                original()
-            return
+            if host.is_deleted:
+                return
+            reason = "Could not display all review details."
+            host.clear()
+            display(client, records, validations, reviews, review_errors,
+                    version, params, check)
+        except _PANEL_ERRORS:
+            fallback(records, reason)
+
+    def display(client, records, validations, reviews, review_errors, version, params, check):
         def show_decision() -> None:
             if check["status"] == "pending":
                 async def submit(answers: list[dict]) -> None:
@@ -392,10 +462,19 @@ def render_versions(
                                         active_list=active_list,
                                         review_error=review_errors.get(record["revision"]),
                                         on_validation=on_validation)
-            selected.on_value_change(show)
+            def select_version() -> None:
+                try:
+                    show()
+                except _PANEL_ERRORS:
+                    fallback(records, "Could not display all review details.")
+
+            selected.on_value_change(select_version)
             show()
     with host:
         ui.label("Loading saved SQL versions…")
+        if result.get("packages"):
+            ui.label("Saved draft · Checking versions and review status")
+            render_saved_drafts(result, [])
     ui.timer(0, load, once=True)
 
 
