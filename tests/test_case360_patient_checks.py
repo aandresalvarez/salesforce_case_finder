@@ -76,7 +76,10 @@ def test_failed_first_draft_is_readable_and_remains_in_history(render):
 
 def test_missing_evidence_and_older_history_do_not_look_verified(render):
     missing = _saved("UNKNOWN")
-    assert "still needs a verified data source" in render(render_patient_checks, missing).text
+    page = render(render_patient_checks, missing).text
+    assert "still needs a verified data source" in page
+    assert "0 matched · 0 failed · 0 unverified" in page
+    assert "Coverage gaps · 1" in page
     del missing["independent_controls"]
     assert verified_patient_reports(missing) == []
     assert "Synthetic patient checks" not in render(render_first_draft, missing).text
@@ -187,3 +190,74 @@ def test_site_checks_and_incomplete_catalog_warnings_survive_reopening(render):
         assert "Confirm the local mapping" in page
         assert "This draft failed" not in page
         assert "SELECT id FROM loans" in page
+
+
+def _saved_repair():
+    result = _saved("FAIL")
+    controls = result.pop("independent_controls")
+    report = controls["reports"][0]
+    report.pop("report_sha256")
+    report["saved_review"] = {
+        "checkpoint_sha256": "a" * 64,
+        "package_sha256": report["package_sha256"],
+    }
+    report["report_sha256"] = _digest(report)
+    result.update(
+        execution_status="COMPLETED",
+        reviews=[{"reviewed_requirement_ids": ["R1"]}],
+        review_only_scope_sha256="b" * 64,
+        correctness_verdict={"full_review_pending": True},
+    )
+    proof = {
+        "saved_patient_repair": {
+            "schema": "case360_saved_patient_repair/1",
+            "independent_controls": controls,
+            "report_sha256": report["report_sha256"],
+            "package_sha256": report["package_sha256"],
+            "reviewed": 1,
+            "cohort": False,
+            "ready": True,
+        },
+        "mode": "resume_desktop_repair",
+        "verified_checkpoint": True,
+        "reused_generation": True,
+        "preserves_prior_charges": True,
+        "can_resume": True,
+        "checkpoint_sha256": "c" * 64,
+        "budget": {"remaining_usd": 6.3, "uncertain_reservation_usd": 0},
+    }
+    return result, proof
+
+
+@pytest.mark.parametrize(
+    "block", ["readonly", "uncertain", "sql", "scope", "review", "budget", "ready"]
+)
+def test_repair_requires_exact_review_and_fresh_authorization(render, block):
+    from casefinder.ui.case360_patient_checks import render_saved_repair, saved_repair_candidate
+
+    result, proof = _saved_repair()
+    view = {"mode": "request", "execution_status": "COMPLETED"}
+    assert saved_repair_candidate(result, view)
+    assert not saved_repair_candidate(result, dict(view, process_active=True))
+    assert not saved_repair_candidate(result, dict(view, pending_review_receipt=True))
+    if block == "readonly":
+        proof.update(can_resume=False, code="CHECKPOINT_READ_ONLY")
+        proof.pop("checkpoint_sha256")
+    elif block == "uncertain":
+        proof["budget"]["uncertain_reservation_usd"] = 0.2
+    elif block == "sql":
+        result["packages"][0]["package"]["cohort"]["sql"] += " "
+    elif block == "scope":
+        result["contract"]["case_id"] = "changed"
+    elif block == "review":
+        result["reviews"][0]["reviewed_requirement_ids"].append("R2")
+    elif block == "budget":
+        proof["budget"]["remaining_usd"] = 0
+    tree = render(render_saved_repair, result, proof, lambda: pytest.fail("Unexpected dispatch"))
+    assert ("Authorize repair and review" in [b.text for b in tree.buttons()]) == (block == "ready")
+    if block in {"sql", "scope", "review"}:
+        assert "could not be verified" in tree.text
+    else:
+        assert "0 matched · 1 failed" in tree.text
+        assert "after the saved draft" in tree.text
+        assert "fixed before drafting" not in tree.text

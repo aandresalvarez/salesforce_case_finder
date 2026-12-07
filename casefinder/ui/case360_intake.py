@@ -1173,9 +1173,14 @@ def render(*, run_id: str | None = None) -> None:
         progress = view.get("study_progress") or {}
         local_proof = {}
         recovery_note = ""
+        from .case360_patient_checks import render_saved_repair, saved_repair_candidate
+
+        saved_repair = saved_repair_candidate(result, view) and (
+            "saved_patient_repair" in getattr(c.client, "capabilities", ())
+        )
         ledger = result.get("ledger") or []
         last = ledger[-1] if ledger else {}
-        if (
+        if saved_repair or (
             interrupted
             and result.get("packages")
             and (
@@ -1195,7 +1200,9 @@ def render(*, run_id: str | None = None) -> None:
                 if c.run_id != saved_id or model["view"] is not view:
                     return
                 recovery_note = local_checkpoint_message(local_proof)
-                key = review_restart_key(local_proof, result, view, active_build=active_build)
+                key = None if saved_repair else review_restart_key(
+                    local_proof, result, view, active_build=active_build
+                )
                 if key:
                     status.text = "Resuming the first unsent review step with your saved SQL…"
                     resumed = await c.client.request(
@@ -1263,6 +1270,12 @@ def render(*, run_id: str | None = None) -> None:
                          "your request budget.")
                 ui.button("Continue drafting SQL", on_click=continue_review).props(
                     "unelevated no-caps")
+        if saved_repair:
+            with recovery, ui.column().classes("c360-card"):
+                render_saved_repair(
+                    result, local_proof,
+                    lambda: continue_review(repair_key=local_proof.get("checkpoint_sha256")),
+                )
         if interrupted_source_review(result):
             with recovery, ui.column().classes("c360-card"):
                 ui.label("Source reading was interrupted").classes("c360-card-title")
@@ -1417,7 +1430,9 @@ def render(*, run_id: str | None = None) -> None:
             else "Request saved. Ready to analyze."
         )
 
-    async def continue_review(*, receipt_label: ui.label | None = None) -> None:
+    async def continue_review(
+        *, receipt_label: ui.label | None = None, repair_key: str | None = None
+    ) -> None:
         if model["busy"]:
             return
         busy(True)
@@ -1430,6 +1445,12 @@ def render(*, run_id: str | None = None) -> None:
             status.text = "Verifying saved progress and remaining budget…"
             proof = await c.client.request("prepare_resume", run_id=c.run_id)
             if checked_view is not model["view"]:
+                return
+            if (proof.get("saved_patient_repair") or repair_key) and (
+                not repair_key or not proof.get("saved_patient_repair")
+                or repair_key != proof.get("checkpoint_sha256")
+            ):
+                status.text = "The saved repair changed. Reopen the study to check it."
                 return
             if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
                 message = local_checkpoint_message(proof)
@@ -1462,7 +1483,7 @@ def render(*, run_id: str | None = None) -> None:
                 await inspect(await c.client.request("get_run", run_id=c.run_id))
                 return
             progress = checked_view.get("study_progress") or {}
-            if (verified_progress(progress) and progress.get("next") == "review"
+            if (not repair_key and verified_progress(progress) and progress.get("next") == "review"
                     and not review_available(progress, proof)):
                 status.text = "The saved review or balance changed. Reopen the study to check it."
                 return

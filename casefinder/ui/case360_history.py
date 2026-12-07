@@ -10,6 +10,7 @@ from nicegui import ui
 
 from ..case360 import session
 from .case360_details import local_checkpoint_message, render_json, review_receipt_message
+from .case360_patient_checks import render_saved_repair, saved_repair_candidate
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
 
@@ -245,12 +246,15 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     feedback = ui.column().classes("w-full")
                     button = ui.button(
                         "Check saved checkpoint",
-                        on_click=lambda: inspect_checkpoint(run_id, feedback, button),
+                        on_click=lambda: inspect_checkpoint(run_id, feedback, button, result),
                     )
+                    if (saved_repair_candidate(result or {}, view)
+                            and "saved_patient_repair" in getattr(c, "capabilities", ())):
+                        await inspect_checkpoint(run_id, feedback, button, result)
         except ERRORS as error:
             status.text = str(error)
 
-    async def inspect_checkpoint(run_id: str, feedback, button) -> None:
+    async def inspect_checkpoint(run_id: str, feedback, button, result: dict | None) -> None:
         if not button.enabled:
             return
         button.disable()
@@ -260,6 +264,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             if feedback.is_deleted:
                 return
             with feedback:
+                if proof.get("saved_patient_repair"):
+                    render_saved_repair(result or {}, proof, lambda: resume(run_id, proof))
+                    return
                 if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
                     message = local_checkpoint_message(proof)
                     ui.label(message or "Saved progress could not be verified.")

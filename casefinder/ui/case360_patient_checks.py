@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from collections import Counter
 
 from nicegui import ui
@@ -136,8 +138,21 @@ def render_patient_checks(result: dict) -> None:
             ui.label(
                 f"Catalog examples needing review · {warnings}. Verify these codes locally."
             ).classes("text-amber-900 font-medium")
-        ui.label(f"{counts['PASS']} matched · {counts['FAIL']} failed · {pending} unverified")
-        ui.label("Examples were fixed before drafting. A match only covers the tested examples.")
+        ui.label(
+            f"{counts['PASS']} matched · {counts['FAIL']} failed · {counts['UNKNOWN']} unverified"
+        )
+        if latest["gaps"]:
+            ui.label(
+                f"Coverage gaps · {len(latest['gaps'])}. "
+                "These are evidence gaps and can overlap across rules."
+            ).classes("text-caption")
+        if latest.get("saved_review"):
+            ui.label(
+                "These examples were generated after the saved draft from the original "
+                "study decisions and source evidence. They cover only the tested rules."
+            )
+        else:
+            ui.label("Examples were fixed before drafting. Only these examples were tested.")
         with ui.expansion(
             "Review patient checks", value=bool(counts["FAIL"] or warnings)
         ).classes("w-full"):
@@ -145,3 +160,72 @@ def render_patient_checks(result: dict) -> None:
         for index, report in reversed(list(enumerate(reports[:-1], 1))):
             with ui.expansion(f"Earlier draft {index} · patient checks").classes("w-full"):
                 _details(report)
+
+
+def saved_repair_candidate(result: dict, view: dict) -> bool:
+    """Only ask the local engine to inspect a completed, review-only stop."""
+    return bool(
+        view.get("mode") == "request" and view.get("execution_status") == "COMPLETED"
+        and not view.get("pending_review_receipt") and not view.get("sql_revisions_artifact")
+        and not view.get("process_active") and not result.get("archived_read_only")
+        and result.get("execution_status") == "COMPLETED" and len(result.get("packages") or []) == 1
+        and len(result.get("reviews") or []) == 1 and result.get("review_only_scope_sha256")
+        and (result.get("correctness_verdict") or {}).get("full_review_pending") is True
+    )
+
+
+def render_saved_repair(result: dict, proof: dict, on_authorize) -> None:
+    """Showing a locally verified plan never dispatches it."""
+    try:
+        saved = proof["saved_patient_repair"]
+        snapshot = {**result, "independent_controls": saved["independent_controls"]}
+        report, = verified_patient_reports(snapshot)
+        if (saved["schema"] != "case360_saved_patient_repair/1"
+                or proof.get("verified_checkpoint") is not True
+                or proof.get("mode") != "resume_desktop_repair"
+                or saved["package_sha256"] != report["package_sha256"]
+                or saved["report_sha256"] != report["report_sha256"]
+                or saved["reviewed"] != len(result["reviews"][0]["reviewed_requirement_ids"])
+                or (report.get("saved_review") and
+                    report["saved_review"]["package_sha256"] != report["package_sha256"])):
+            raise ValueError("Saved review changed")
+        problems = [row for row in report["results"] if row["status"] == "FAIL"]
+        ready = saved.get("ready") is True and bool(problems)
+        remaining = proof.get("budget", {}).get("remaining_usd")
+        token = proof.get("checkpoint_sha256")
+        can_authorize = (
+            ready and proof.get("can_resume") is True and proof.get("reused_generation") is True
+            and proof.get("preserves_prior_charges") is True
+            and proof["budget"].get("uncertain_reservation_usd") == 0
+            and type(remaining) in (int, float) and math.isfinite(remaining) and remaining > 0
+            and isinstance(token, str) and re.fullmatch(r"[a-f0-9]{64}", token)
+        )
+    except (AttributeError, TypeError, ValueError, KeyError, IndexError):
+        ui.label("The saved checks could not be verified. Your SQL and review are unchanged.")
+        return
+    ui.label(f"Saved review · {saved['reviewed']} requirements checked").classes("font-semibold")
+    render_patient_checks(snapshot)
+    if not ready:
+        ui.label("There is no verified automatic repair for this draft yet.")
+        return
+    if saved.get("cohort") is False:
+        ui.label("Repair scope · affected output only. Keep cohort selection unchanged.")
+    if not can_authorize:
+        ui.label("Repair is ready for review. This check was local. No request was sent.")
+        if proof.get("code") == "REPAIR_BUDGET_HOLD":
+            ui.label("The current request budget cannot cover a new repair.")
+        return
+    ui.label(f"Repair and review may use up to the remaining ${remaining:.2f} USD. "
+             "Your first SQL and completed review will be kept. SQL is not executed.")
+
+    async def confirm() -> None:
+        if not button.enabled:
+            return
+        button.disable()
+        try:
+            await on_authorize()
+        finally:
+            if not button.is_deleted:
+                button.enable()
+
+    button = ui.button("Authorize repair and review", on_click=confirm).props("unelevated no-caps")
