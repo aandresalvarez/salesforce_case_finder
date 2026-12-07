@@ -90,6 +90,8 @@ def _details(report: dict) -> None:
     ):
         rule = item["criterion"]
         reason = _REASONS.get(item.get("reason"), "This example still needs review.")
+        if item.get("counted_non_event") and item.get("reason") == "INCORRECT_COUNT":
+            reason = "The SQL counted this status as a completed event."
         ids = ", ".join(item["requirement_ids"])
         column = item.get("column")
         missing = ", ".join(item.get("input_names", []))
@@ -153,10 +155,17 @@ def render_patient_checks(result: dict) -> None:
             )
         else:
             ui.label("Examples were fixed before drafting. Only these examples were tested.")
-        with ui.expansion(
-            "Review patient checks", value=bool(counts["FAIL"] or warnings)
-        ).classes("w-full"):
-            _details(latest)
+        if counts["FAIL"] and len(latest["results"]) + len(latest["gaps"]) > 6:
+            failures = [row for row in latest["results"] if row["status"] == "FAIL"]
+            other = [row for row in latest["results"] if row["status"] != "FAIL"]
+            _details({"results": failures, "gaps": []})
+            with ui.expansion("Other checks and evidence gaps").classes("w-full"):
+                _details({"results": other, "gaps": latest["gaps"]})
+        else:
+            with ui.expansion(
+                "Review patient checks", value=bool(counts["FAIL"] or warnings)
+            ).classes("w-full"):
+                _details(latest)
         for index, report in reversed(list(enumerate(reports[:-1], 1))):
             with ui.expansion(f"Earlier draft {index} · patient checks").classes("w-full"):
                 _details(report)

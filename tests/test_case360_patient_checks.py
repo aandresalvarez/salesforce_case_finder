@@ -261,3 +261,21 @@ def test_repair_requires_exact_review_and_fresh_authorization(render, block):
         assert "0 matched · 1 failed" in tree.text
         assert "after the saved draft" in tree.text
         assert "fixed before drafting" not in tree.text
+
+
+def test_overcounts_are_visible_before_long_coverage_lists(render):
+    data = _saved("FAIL")
+    report = data["independent_controls"]["reports"][0]
+    report.pop("report_sha256")
+    item = report["results"][0]
+    item.update(reason="INCORRECT_COUNT", counted_non_event=True)
+    report["gaps"] = [
+        {"criterion": f"Rule {n}", "reason": "NO_BINDING", "requirement_ids": ["R2"]}
+        for n in range(12)
+    ]
+    report["report_sha256"] = _digest(report)
+    page = render(render_patient_checks, data).text
+    assert "The SQL counted this status as a completed event." in page
+    assert "Coverage gaps · 12" in page
+    assert "0 matched · 1 failed · 0 unverified" in page
+    assert page.index("counted this status") < page.index("Rule 1")

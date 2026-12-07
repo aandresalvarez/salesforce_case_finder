@@ -208,6 +208,12 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             view = await c.request("get_run", run_id=run_id)
             result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
             with panel:
+                automatic = saved_repair_candidate(result or {}, view) and (
+                    "saved_patient_repair" in getattr(c, "capabilities", ())
+                )
+                # Reserve space above large SQL and evidence sections. The draft
+                # remains readable while local verification is in progress.
+                first = ui.column().classes("w-full") if automatic else None
                 if not view.get("sql_revisions_artifact"):
                     ui.label(f"Execution: {view['execution_status']}")
                 latest_review = next((item for item in reversed(view.get("progress", []))
@@ -243,13 +249,12 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                                 render_preparation(previous_run=run_id, draft=result["contract"])
                 if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
-                    feedback = ui.column().classes("w-full")
+                    feedback = first if first is not None else ui.column().classes("w-full")
                     button = ui.button(
                         "Check saved checkpoint",
                         on_click=lambda: inspect_checkpoint(run_id, feedback, button, result),
                     )
-                    if (saved_repair_candidate(result or {}, view)
-                            and "saved_patient_repair" in getattr(c, "capabilities", ())):
+                    if automatic:
                         await inspect_checkpoint(run_id, feedback, button, result)
         except ERRORS as error:
             status.text = str(error)
@@ -259,10 +264,13 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             return
         button.disable()
         feedback.clear()
+        with feedback:
+            ui.label("Checking the saved review on this computer…")
         try:
             proof = await session.client().request("prepare_resume", run_id=run_id)
             if feedback.is_deleted:
                 return
+            feedback.clear()
             with feedback:
                 if proof.get("saved_patient_repair"):
                     render_saved_repair(result or {}, proof, lambda: resume(run_id, proof))
@@ -285,6 +293,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                           on_click=lambda: resume(run_id, proof))
         except ERRORS as error:
             if not feedback.is_deleted:
+                feedback.clear()
                 with feedback:
                     ui.label(str(error))
         finally:
