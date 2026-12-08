@@ -56,7 +56,8 @@ def local_review(monkeypatch, render):
     monkeypatch.setattr(screen.ui, "timer", schedule)
     tree = render(screen.render_saved_sql_review, result, "run-local", reference)
     return SimpleNamespace(tree=tree, state=state, load=callbacks.pop(), calls=calls,
-                           started=started, resume=resume, record=record)
+                           started=started, resume=resume, record=record,
+                           package=result["packages"][0])
 
 
 def test_left_before_first_check_skips_local_read(local_review):
@@ -275,3 +276,73 @@ def test_leave_versions_stops_the_next_read_or_decision(render, monkeypatch, wai
         assert not tree.elements
 
     asyncio.run(leave())
+
+
+def test_reopened_scope_error_shows_saved_requirements_once_without_echoing_model_ids(render):
+    result = {
+        "execution_status": "FAILED", "quality_status": "HOLD", "real_provider_calls": 0,
+        "stop_reason": "Error: Plan contract invalid: "
+                       "UNKNOWN_OR_DUPLICATE_REQUIREMENT:private-name;"
+                       "REQUIREMENT_OMITTED:REQ2;REQUIREMENT_OMITTED:REQ2;"
+                       "DOMAIN_UNKNOWN_REQUIREMENT:private-name;REQUIREMENT_OMITTED:untrusted",
+        "contract": {"requirements": [
+            {"id": "REQ1", "statement": "Return one row per loan."},
+            {"id": "REQ2", "statement": "Exclude closed branches."},
+        ]},
+    }
+    tree = render(screen.render_result, result)
+    assert "does not match the confirmed scope" in tree.text
+    assert "Missing from the proposed plan (1)" in tree.text
+    assert "REQ2 · Exclude closed branches." in tree.text
+    assert "REQ1 · Return one row per loan." not in tree.text
+    assert "private-name" not in tree.text and "untrusted" not in tree.text
+    assert "REQUIREMENT_OMITTED" not in tree.text
+    assert "Quality: HOLD" in tree.text
+
+
+@pytest.mark.parametrize("affected", ["cohort", "delivery", "older report"])
+def test_a_conflicting_declaration_cannot_look_like_a_verified_list(local_review, affected):
+    r = local_review
+    ok = {"valid": True, "errors": [], "parameters": [{"name": "case360_study_rows"}]}
+    bad = {"valid": False, "parameters": [], "errors": [
+        "INPUT_DECLARATION_MISMATCH:case360_study_rows",
+        "INPUT_DECLARATION_MISMATCH:case360_study_rows",
+    ]}
+    r.record.update(study_list={"source_id": "file"},
+                    cohort_register=bad if affected == "cohort" else ok,
+                    outputs=[{"id": "summary", "register": bad if affected == "delivery" else ok,
+                              "all_null_fields": [], "referenced_columns_checked": 0,
+                              "saved_dry_run": "not recorded as sent"}])
+    if affected == "older report":
+        r.package["errors"] = ["EXTERNAL_INPUT_NOT_IN_CONTRACT:case360_study_rows"]
+        r.record["status"] = "SAVED_CHECKS_PASSED"
+    asyncio.run(r.load())
+    assert "registered for this SQL" not in r.tree.text
+    assert "Saved study checks passed" not in r.tree.text
+    assert "Saved SQL review · Hold" in r.tree.text
+    assert r.tree.text.count("Check the attached file and confirmed requirements") == 1
+    if affected == "delivery":
+        assert "Output · summary" in r.tree.text
+    elif affected == "cohort":
+        assert "Cohort selection" in r.tree.text
+
+
+@pytest.mark.parametrize("name", ["case360_study_rows", "other_parameter"])
+def test_registered_list_message_requires_a_checked_list_parameter(local_review, name):
+    r = local_review
+    r.record.update(study_list={"source_id": "file"}, cohort_register={
+        "valid": True, "errors": [], "parameters": [{"name": name}],
+    })
+    asyncio.run(r.load())
+    assert ("registered for this SQL" in r.tree.text) == (name == "case360_study_rows")
+
+
+def test_missing_input_name_is_visible_but_untrusted_error_details_are_hidden(local_review):
+    r = local_review
+    r.record["cohort_register"] = {"valid": False, "parameters": [], "errors": [
+        "EXTERNAL_INPUT_NOT_IN_CONTRACT:branch_ids",
+        "EXTERNAL_INPUT_NOT_IN_CONTRACT:private details from a model",
+    ]}
+    asyncio.run(r.load())
+    assert "Cohort selection · Missing input branch_ids" in r.tree.text
+    assert "private details" not in r.tree.text

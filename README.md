@@ -43,6 +43,11 @@ menu entry; the ZIP includes the pilot runtime and documentation. See the
 [beta installation guide](CASE360-INSTALL.md) and the
 [analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
 
+When the proposed plan misses a confirmed requirement, open **Missing from
+the proposed plan** to see the saved wording. A study input warning identifies
+the affected cohort or output. Keep that draft on hold until you have checked
+the file and its intended use.
+
 Open **Analyst feedback** on a saved report to read earlier notes or add a
 correction. The report keeps its original SQL, review and status. To share
 your notes, explicitly select **feedback** in the local export.
