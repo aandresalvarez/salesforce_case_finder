@@ -17,7 +17,8 @@ from .runtime import Runtime
 PROTOCOL = "case360.desktop/1"
 MAX_LINE = 256 * 1024
 SCHEMA_HASH = hashlib.sha256(Path(__file__).with_name("protocol.json").read_bytes()).hexdigest()
-# The protocol tests reconstruct both exact predecessors from the current schema.
+# The protocol tests reconstruct each exact predecessor from the current schema.
+PRE_CORRECTION_SCHEMA_HASH = "9ff472c587f5c247122014e9b4bcfa010aa5c42d6a55302e5f283d0fb7061227"
 PRE_DRAFT_SCHEMA_HASH = "47cabb531587ad01e1b73665e67fd3b0c06be55c401a7481dcb1694ff911534c"
 PRE_REFERENCE_SCHEMA_HASH = "ca101a6e0af90c65657b7f773db8f84f005b8bf35841069fa096c221a4e52582"
 
@@ -65,9 +66,11 @@ class Client:
                 schema = hello.get("schema_sha256")
                 capabilities = frozenset(hello.get("capabilities", []))
                 if (hello.get("protocol") != PROTOCOL
-                        or schema not in (SCHEMA_HASH, PRE_DRAFT_SCHEMA_HASH,
+                        or schema not in (SCHEMA_HASH, PRE_CORRECTION_SCHEMA_HASH, PRE_DRAFT_SCHEMA_HASH,
                                           PRE_REFERENCE_SCHEMA_HASH)
-                        or (schema != SCHEMA_HASH and "first_draft" in capabilities)
+                        or (schema != SCHEMA_HASH and "sql_correction_requests" in capabilities)
+                        or (schema in (PRE_DRAFT_SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH)
+                            and "first_draft" in capabilities)
                         or (schema == PRE_REFERENCE_SCHEMA_HASH
                             and "check_saved_references" in capabilities)
                         or hello.get("max_line_bytes") != MAX_LINE):
@@ -87,6 +90,9 @@ class Client:
         }:
             raise BridgeError("CLOSING", "Return to the app before starting another action.")
         await self.open()
+        if (method == "save_feedback" and "correction_target" in (params or {})
+                and "sql_correction_requests" not in self.capabilities):
+            raise BridgeError("METHOD_UNAVAILABLE", "Update the beta to link feedback to SQL.")
         if method == "check_saved_references" and method not in self.capabilities:
             raise BridgeError("METHOD_UNAVAILABLE", "This beta has no installed code references.")
         if (method == "read_artifact" and (params or {}).get("artifact_id") == "first_draft"

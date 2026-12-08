@@ -1,5 +1,6 @@
 """Saved analyst notes should be readable, bound to a report, and safe to reopen."""
 import asyncio
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -122,6 +123,95 @@ def test_different_report_does_not_relabel_an_old_requirement(screen):
     assert "Earlier note" in s.tree.text and "R1" in s.tree.texts()
     assert "R1 · Check the visit date." not in s.tree.text
     assert s.submit.enabled
+
+
+@pytest.fixture
+def drafts(monkeypatch):
+    items = [
+        {"version": 1, "package_sha256": "1" * 64,
+         "package": {"cohort": {"sql": "SELECT 1\r\n"}},
+         "deliveries": [{"id": "Visits", "sql": "SELECT 2"},
+                        {"id": "Visits", "sql_template": "SELECT 3\n"}]},
+        {"version": 2, "package_sha256": "2" * 64,
+         "package": {"cohort": {"sql": "SELECT 4"}}},
+    ]
+    monkeypatch.setitem(RESULT, "packages", items)
+    return items
+
+
+def test_request_survives_refresh_and_targets_exact_output_in_earlier_version(screen, drafts):
+    s = screen
+    s.client.capabilities = {"sql_correction_requests"}
+    s.toggle()
+    target, = [el for el in s.tree.of_type("Select") if 0 in el.options]
+    assert target.value == 0 and "v2" in target.options[1]
+    with s.tree.client:
+        target.value = 4
+    assert "v1 · Output 2 · Visits" in target.options[4]
+    assert s.submit.text == "Save correction request"
+    s.notes.value = "   "
+    s.press(s.submit)
+    assert not s.client.sent and "Describe what needs to change" in s.tree.text
+    s.notes.value = "Keep the date of the first visit."
+    s.press(s.refresh)
+    assert target.value == 4
+    s.press(s.submit)
+    sent, = s.client.sent
+    assert sent["correction_target"] == {
+        "version": 1, "package_sha256": "1" * 64, "revision": 0, "query_index": 2,
+        "sql_sha256": hashlib.sha256(b"SELECT 3\n").hexdigest(),
+    }
+    assert target.value == 0 and s.submit.text == "Save feedback"
+    s.toggle(False)
+    s.toggle()
+    assert "Correction request 1 · SQL v1 · Output 2 · Visits" in s.tree.text
+    assert "Keep the date of the first visit." in s.tree.text
+    assert REPORT not in s.tree.text
+    s.notes.value = "General note."
+    s.press(s.submit)
+    assert "correction_target" not in s.client.sent[-1]
+
+
+def test_target_survives_a_conflict_without_saving_a_general_note(screen, drafts):
+    s = screen
+    s.client.capabilities = {"sql_correction_requests"}
+    s.toggle()
+    target, = [el for el in s.tree.of_type("Select") if 0 in el.options]
+    with s.tree.client:
+        target.value = 2
+    s.notes.value = "Check date."
+    s.client.error = BridgeError("SNAPSHOT_MISMATCH", "Changed")
+    s.press(s.submit)
+    assert not s.submit.enabled and not s.client.rows and len(s.client.sent) == 1
+    assert s.notes.value == "Check date." and target.value == 2
+    assert "report changed" in s.tree.text
+    assert s.client.sent[0]["correction_target"]["sql_sha256"] == hashlib.sha256(b"SELECT 1\r\n").hexdigest()
+
+
+def test_older_worker_only_offers_general_feedback(screen, drafts):
+    s = screen
+    s.toggle()
+    assert "General feedback only" in s.tree.text
+    assert all(0 not in el.options for el in s.tree.of_type("Select"))
+    s.notes.value = "Comment on v1."
+    s.press(s.submit)
+    assert "correction_target" not in s.client.sent[0]
+
+
+def test_manual_copy_choices_and_stale_links_are_separate_from_author_versions(drafts):
+    copy = {"parent": {"version": 1, "package_sha256": "1" * 64, "artifact_sha256": REPORT},
+            "revision": 3, "sql": "SELECT 8", "additional_sql": [{"label": "Extra", "sql": "SELECT 9"}]}
+    choices = feedback._targets(RESULT, REPORT, copy)
+    assert len(choices) == 2
+    title, value = choices[1]
+    assert title == "Review copy 3 of SQL v1 · Output 1 · Extra"
+    assert value["revision"] == 3 and value["sql_sha256"] == hashlib.sha256(b"SELECT 9").hexdigest()
+    row = {"correction_target": value}
+    assert feedback._target_name(row, choices, True) == title
+    assert "Not verified" in feedback._target_name(row, feedback._targets(RESULT, REPORT, None), True)
+    assert "Another saved report" in feedback._target_name(row, choices, False)
+    assert not feedback._targets(RESULT, "b" * 64, copy)
+    assert not feedback._targets({"packages": [drafts[0], drafts[0]]}, REPORT, None)
 
 
 def test_no_implicit_send_on_a_failed_read_or_conflicting_writer(screen):
