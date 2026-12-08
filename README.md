@@ -43,6 +43,10 @@ menu entry; the ZIP includes the pilot runtime and documentation. See the
 [beta installation guide](CASE360-INSTALL.md) and the
 [analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
 
+Open **Analyst feedback** on a saved report to read earlier notes or add a
+correction. The report keeps its original SQL, review and status. To share
+your notes, explicitly select **feedback** in the local export.
+
 If source research stopped before the first draft, open **History and clean data**,
 select the request and choose **Check saved checkpoint**. When the plan, source
 records and receipts match, **Resume verified checkpoint** continues at SQL

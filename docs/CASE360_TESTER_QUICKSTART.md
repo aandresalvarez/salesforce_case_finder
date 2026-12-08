@@ -67,7 +67,14 @@ reference shown on screen. Do not start a duplicate request.
 - If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
 - Select **Compare SQL** on a saved revision or a later author draft. Check the cohort and each added, removed or changed output. Changing the study list can change the cohort even when the SQL is identical.
-- Use **Analyst feedback** on the request to record what needs to change. Include the affected requirement and the expected behavior. Keep patient identifiers out of feedback.
+
+## Keep review notes
+
+1. Open **Analyst feedback** on the saved report. Your notes load automatically.
+2. Choose the **Affected requirements** by ID and description. Enter the expected behavior. If the report has several SQL versions, mention the version you reviewed. Leave out patient identifiers.
+3. Select **Save feedback**. Look for your note number under **Saved feedback**. If a confirmation is missing, use **Refresh feedback** and check the notes before saving again.
+
+Notes stay on this computer. They leave SQL and the review decision unchanged. To include notes in a local review package, select **feedback** in **Include in export**. Check the contents before you share a package.
 
 ## Resume after an interruption
 
