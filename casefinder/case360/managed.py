@@ -268,10 +268,18 @@ def _ensure(root: Path, report: Progress, archive: Path | None) -> str:
                     package.verify(current, pin.manifest)
                     _prepare(current, ctx)
             return delivery.open_beta() or "starting"
-        if not archive and not channel.STORE:
-            report("Automatic updates are pending. Opening your installed beta…")
-            return delivery.open_beta() or "starting"
     target = _payload_path(root, pin)
+    if archive is None and not channel.STORE and not target.is_dir():
+        archive = channel.received(platforms.target())
+        if archive is None:
+            if current:
+                report("Opening your installed beta…")
+                return delivery.open_beta() or "starting"
+            raise DeliveryError(
+                "Save the private ZIP from the pilot owner in Downloads with its original name, "
+                "then select Retry. If you saved it elsewhere, choose it in Settings."
+            )
+        report("Found the private pilot package in Downloads. Checking it now…")
     cached = None
     if archive or not target.is_dir():
         if archive is None:

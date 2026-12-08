@@ -36,13 +36,11 @@ Two slices of the archive are available, switchable in Settings:
 
 ## Case 360 Beta
 
-The candidate is awaiting private storage approval. The download links for
-2.2.3 and automatic installation take effect only after release.
-
-After release, run `casefinder --update`, open Case Finder and select
-**Case 360 Beta**. The app opens an existing copy or installs the approved
-package for your system with your own gcloud account. **Settings → Manage
-beta installation** accepts a private ZIP for recovery. See the
+The owner will announce when 2.2.3 is available. The pilot owner supplies the
+private ZIP separately. Keep it intact in **Downloads**. Once the update is
+released, run `casefinder --update`, open Case Finder and select **Case 360
+Beta**. If you already have RC24, the app opens it directly. If you saved the
+ZIP elsewhere, use **Settings → Manage beta installation**. See the
 [beta installation guide](CASE360-INSTALL.md) and the
 [analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
 

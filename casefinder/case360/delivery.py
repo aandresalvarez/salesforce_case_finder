@@ -48,10 +48,14 @@ def _legacy_digest(stream) -> str:
 def install_archive(archive: Path, *, pin: channel.Pin | None = None,
                     activate: bool = True) -> Path:
     """ZIP comes from the pilot owner, not from the public wheel update channel."""
-    if pin:
-        channel.verify_archive(archive, pin)
     with tempfile.TemporaryDirectory(prefix="case360-delivery-") as temporary:
-        stage = Path(temporary).resolve()
+        workspace = Path(temporary).resolve()
+        stage = workspace / "unpacked"
+        stage.mkdir(mode=0o700)
+        if pin:
+            local = workspace / "checked.zip"
+            channel.stage_archive(archive, local, pin)
+            archive = local
         with zipfile.ZipFile(archive) as opened:
             members = opened.infolist()
             if sum(item.file_size for item in members) > 5 * 1024**3:

@@ -13,6 +13,15 @@ from casefinder import config
 from casefinder.case360 import delivery, package, platforms
 
 
+@pytest.fixture(autouse=True)
+def isolated_inbox(monkeypatch, tmp_path):
+    from casefinder.case360 import channel
+
+    folder = tmp_path.resolve() / "Test downloads"
+    monkeypatch.setattr(channel, "downloads_folder", lambda: folder)
+    return folder
+
+
 def download(folder, release_id="test-v1", platform="darwin-arm64", pilot=False):
     files = {"build.json": b"{}", "python/placeholder": b"synthetic"}
     if pilot:
@@ -435,7 +444,7 @@ def test_no_storage_keeps_finder_available(render, private_channel, monkeypatch)
     tree = render(main.case360_route)
     connect, = tree.client.connect_handlers
     asyncio.run(connect())
-    assert "not available for this pilot yet" in tree.text
+    assert "private ZIP from the pilot owner in Downloads" in tree.text
     assert "Retry" in tree.button_labels()
     assert all(label in tree.text for label in ["Search", "Lists", "SQL", "Settings"])
 
@@ -539,8 +548,9 @@ def test_windows_auto_install_upgrade_and_native_window(tmp_path, monkeypatch):
 
     root = tmp_path.resolve() / "profile"
     monkeypatch.setenv("CASE360_DATA_ROOT", str(root))
-    monkeypatch.setattr(channel, "STORE", "gs://test-bucket/auto")
-    monkeypatch.setattr(channel, "_token", lambda: "dummy")
+    monkeypatch.setattr(channel, "STORE", "")
+    monkeypatch.setattr(channel, "_token", lambda: pytest.fail("Unexpected cloud access"))
+    channel.downloads_folder().mkdir()
     marker = root / "launches"
     close = root / "close"
     monkeypatch.setenv("TEST_DESKTOP_PROFILE", str(root))
@@ -576,7 +586,7 @@ while time.monotonic() < deadline and not os.path.exists(os.path.join(state, "cl
     installed = []
     for generation in ("a", "b"):
         close.unlink(missing_ok=True)
-        zip_path = tmp_path / f"{generation}.zip"
+        zip_path = channel.downloads_folder() / channel.HANDOFF["windows-x64"]
         manifest = json.dumps(dict(schema="case360_private_release/1", platform="windows-x64",
             channel="private-beta", protocol="case360.desktop/1", release_id=generation,
             files={k: hashlib.sha256(v).hexdigest() for k, v in files.items()})).encode()
@@ -590,10 +600,6 @@ while time.monotonic() < deadline and not os.path.exists(os.path.join(state, "cl
             for name, data in files.items():
                 z.writestr("pilot/runtime/" + name, data)
         monkeypatch.setitem(channel.PINS, "windows-x64", approved(zip_path))
-        def reply(*args, path=zip_path, **kwargs):
-            return Reply(path.read_bytes())
-
-        monkeypatch.setattr(channel.requests, "get", reply)
         try:
             assert managed.start(str) == "opened"
             installed.append(delivery.selected())
@@ -612,3 +618,45 @@ while time.monotonic() < deadline and not os.path.exists(os.path.join(state, "cl
                     time.sleep(0.1)
     assert len(set(installed)) == 2
     assert json.loads((root / "recovery-release.json").read_text())["root"] == str(installed[0])
+
+
+@pytest.mark.parametrize("system", ["darwin-arm64", "windows-x64"])
+def test_private_handoff_uses_approved_platform_name_only(
+        monkeypatch, tmp_path, private_channel, isolated_inbox, system):
+    from casefinder.case360 import channel, managed
+
+    monkeypatch.setattr(platforms, "target", lambda: system)
+    monkeypatch.setattr(channel, "STORE", "")
+    monkeypatch.setattr(channel, "_token", lambda: pytest.fail("No token for manual handoff"))
+    isolated_inbox.mkdir()
+    other = isolated_inbox / "Case360-older.zip"
+    other.write_bytes(b"never open another ZIP")
+    with pytest.raises(channel.DeliveryError, match="Downloads"):
+        managed.start(str)
+    assert delivery.selected() is None
+    name = isolated_inbox / channel.HANDOFF[system]
+    original = download(tmp_path, "approved", platform=system)
+    monkeypatch.setitem(channel.PINS, system, approved(original))
+    name.write_bytes(b"x" + original.read_bytes()[1:])
+    with pytest.raises(channel.DeliveryError, match="verification"):
+        managed.start(str)
+    assert delivery.selected() is None
+    name.write_bytes(original.read_bytes())
+    events = []
+    assert managed.start(events.append) == "opened"
+    assert any("Downloads" in message for message in events)
+    assert name.read_bytes() == original.read_bytes()
+    assert other.read_bytes() == b"never open another ZIP"
+    monkeypatch.setattr(channel, "received", lambda _: pytest.fail("No lookup on reopen"))
+    assert managed.start(str) == "opened"
+
+
+def test_recovery_can_choose_a_renamed_private_archive(
+        monkeypatch, tmp_path, private_channel, isolated_inbox):
+    from casefinder.case360 import channel, managed
+
+    monkeypatch.setattr(channel, "STORE", "")
+    file = download(tmp_path, "renamed")
+    monkeypatch.setitem(channel.PINS, "darwin-arm64", approved(file))
+    managed.recover(file)
+    assert delivery.selected() and file.exists() and not isolated_inbox.exists()

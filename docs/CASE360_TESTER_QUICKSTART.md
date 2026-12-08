@@ -1,41 +1,50 @@
-# Case 360 Beta for existing Case Finder users
+# Case 360 Beta • Private pilot
 
-**Release candidate.** Automatic delivery is awaiting approval of the private
-download location. The public updater cannot install this candidate yet.
-An installed beta still opens. First installation currently requires the
-private recovery package from the pilot owner.
+**For existing Case Finder users after the owner confirms release.**
+You need an Apple Silicon Mac with macOS 13 or later, or Windows x64.
+Use your own work account. You do not need GitHub access.
 
-## After release
+## Install or update
 
-Use an Apple Silicon Mac with macOS 13 or later, or Windows x64.
-Save your work and close the beta and Case Finder. In Terminal or PowerShell run
+1. If you already have RC24, skip this step. Otherwise, save the private
+   file from the pilot owner in **Downloads**. Keep the original name and
+   leave it zipped. If your browser unpacks it, ask the owner for the
+   original file.
 
-```text
-casefinder --update
-```
+   | Computer | File |
+   | --- | --- |
+   | Mac with Apple silicon | `Case360-Mac-rc24.zip` |
+   | Windows x64 | `Case360-Windows-rc24.zip` |
 
-1. Wait for **Updated**. An older Windows version can print one more line to
-   paste into the same terminal. Use it once. Future updates wait for Case Finder
-   to close and finish in a separate window. Versions before 2.1.3 may need
-   the [one-time installation](README.md) first.
-2. Open Case Finder and select **Case 360 Beta** in the sidebar. It opens your
-   installed beta or downloads and checks the correct package. A second click
-   returns to the existing window where the operating system allows it.
-3. On first use, connect your own gcloud account and check access. Open your
-   request from **History and clean data**. Review any saved draft and
-   outstanding checks before continuing.
+2. Save your work and close the beta and Case Finder. In Terminal or PowerShell run
 
-## If the download stops
+   ```text
+   casefinder --update
+   ```
 
-Choose **Retry**. The app resumes a partial download when the server supports it.
-If access is denied, check your work account and ask the pilot owner about
-read access. Search, Lists, SQL, Ask when installed, and Settings remain available.
+   Wait for **Updated**. Older Windows versions can print one more line.
+   Close Case Finder and paste that exact line once. Future updates finish in
+   a separate window. Versions before 2.1.3 may require a one-time reinstall.
 
-For recovery only, use **Settings → Manage beta installation** and select the
-original private ZIP supplied by the pilot owner for this release. Keep it intact.
-The app rejects files that do not match its approved package. Keep Gatekeeper,
-SmartScreen and antivirus protection on. If the system blocks the app, stop
-and report the exact message. Keep your previous version and your saved work.
+3. Open Case Finder and select **Case 360 Beta**. The app checks the private
+   package, installs it and opens the beta. Allow several minutes the first
+   time. Keep the window open. Future visits reuse the installation.
+4. Connect your own gcloud account if prompted. Open **History and clean
+   data** to return to saved work. Check pending items and review every SQL
+   draft before using it.
+
+## If the beta does not open
+
+- If the file is still downloading, wait for it to finish and select **Retry**.
+- If you saved it elsewhere, use **Settings → Manage beta installation**.
+  Select **Install from private ZIP** or **Update from private ZIP** and
+  choose the original file. The app verifies it before it can run.
+- After an unsuccessful upgrade, select **Open installed beta** to return
+  to your existing version. Search, Lists, SQL, Ask when installed, and
+  Settings remain available.
+- Keep Gatekeeper, SmartScreen and antivirus protection on. If your device
+  blocks the app, stop and report the message to the pilot owner. Never
+  forward the pilot ZIP or upload it to a public site.
 
 ## Connect your own account
 

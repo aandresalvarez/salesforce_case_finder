@@ -74,7 +74,9 @@ def check_sidebar(python: Path, root: Path, env: dict[str, str], marker: Path,
     server_code = """
 from pathlib import Path
 from casefinder import data, main
+from casefinder.case360 import channel
 from nicegui import ui
+channel.downloads_folder = lambda: Path.cwd() / 'test-downloads'
 data.check_access = lambda: (True, 'Synthetic test connection')
 port = main._free_port()
 Path('test-port.txt').write_text(str(port))

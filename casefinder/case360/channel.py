@@ -18,6 +18,12 @@ from . import preferences, terminal
 # Set by the release owner only after the location is approved. No URL overrides,
 # service credentials or clinical content belong in this wheel.
 STORE = ""
+# Pilot recipients save the approved ZIP intact. Never scan other downloads or
+# infer a version from filenames. The independent digests below decide trust.
+HANDOFF = {
+    "darwin-arm64": "Case360-Mac-rc24.zip",
+    "windows-x64": "Case360-Windows-rc24.zip",
+}
 Progress = Callable[[str], None]
 
 
@@ -51,13 +57,52 @@ PINS = {
 
 def url(pin: Pin) -> str:
     if not STORE:
-        raise DeliveryError("Automatic download is not available for this pilot yet.")
+        raise DeliveryError("This pilot uses the private ZIP supplied by the pilot owner.")
     match = re.fullmatch(r"gs://([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])((?:/[a-zA-Z0-9_-]+)*)", STORE)
     if not match or ".." in STORE:
         raise DeliveryError("Invalid private delivery location. Contact the pilot owner.")
     bucket, prefix = match.groups()
     key = quote((prefix + "/" + pin.archive + ".zip").lstrip("/"), safe="")
     return f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/{key}?alt=media"
+
+
+def downloads_folder() -> Path:
+    return Path.home() / "Downloads"
+
+
+def received(system: str) -> Path | None:
+    """Look up just the expected name. Only Settings accepts a different location."""
+    name = HANDOFF.get(system)
+    if not name or not re.fullmatch(r"Case360-[a-zA-Z0-9-]+\.zip", name):
+        raise DeliveryError("This pilot package is not configured for your computer.")
+    folder = downloads_folder()
+    path = folder / name
+    try:
+        if not path.is_file():
+            return None
+        if path.is_symlink() or folder.resolve() != folder or path.resolve() != path:
+            raise DeliveryError("Choose the original private ZIP in Settings.")
+    except PermissionError:
+        return None
+    return path
+
+
+def stage_archive(source: Path, local: Path, pin: Pin) -> None:
+    """Copy at most the approved byte count into a private folder, then verify that copy."""
+    if (source.is_symlink() or not source.is_file()
+            or source.stat().st_size != pin.size):
+        raise DeliveryError("Package size does not match this version of Case Finder.")
+    with source.open("rb") as stream, local.open("xb") as out:
+        left = pin.size
+        while left:
+            chunk = stream.read(min(1024 * 1024, left))
+            if not chunk:
+                raise DeliveryError("The file is incomplete. Wait for it to finish and retry.")
+            out.write(chunk)
+            left -= len(chunk)
+        if stream.read(1):
+            raise DeliveryError("The private archive changed during installation.")
+    verify_archive(local, pin)
 
 
 def verify_archive(path: Path, pin: Pin) -> None:
