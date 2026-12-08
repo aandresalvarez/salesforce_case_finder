@@ -17,6 +17,8 @@ from casefinder.case360 import delivery, package, platforms
 def isolated_inbox(monkeypatch, tmp_path):
     from casefinder.case360 import channel
 
+    # The machine running the tests can already have an open beta.
+    monkeypatch.setenv("CASE360_DATA_ROOT", str(tmp_path.resolve() / "test-profile"))
     folder = tmp_path.resolve() / "Test downloads"
     monkeypatch.setattr(channel, "downloads_folder", lambda: folder)
     return folder
@@ -55,7 +57,8 @@ def test_beta_launch_without_installation_offers_settings(render, monkeypatch):
     monkeypatch.setattr(config, "CASE360_ENABLED", False)
     monkeypatch.setattr(config, "CASE360_AVAILABLE", True)
     monkeypatch.setattr(main, "gated", lambda *_: pytest.fail("Opening the beta must stay local"))
-    monkeypatch.setattr(delivery, "open_beta", lambda: False)
+    monkeypatch.setattr(delivery, "open_beta", lambda: pytest.fail("No beta is installed"))
+    assert delivery.selected() is None
     tree = render(main.case360_route)
     assert all(label in tree.text for label in ["Search", "Lists", "SQL", "Settings"])
     assert not tree.button_labels()
