@@ -9,7 +9,7 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc9-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc10-py3-none-any.whl
 casefinder
 ```
 
@@ -31,6 +31,11 @@ Describe the study, attach the scoping document and add meeting notes. Select **
 Each tester starts with **USD 500 total** on this computer and **USD 50 per request**. You can change these limits in **Beta settings**. The beta validates clinical SQL with dry runs.
 
 ## Return to your work
+
+Under **Independent review**, check the SQL version and the latest round.
+Expand **Requirements still to review** to see the pending items. A finished
+round can still contain open findings. The separate **Local checks** line
+shows what the saved evidence could verify on your computer.
 
 - Open **History and clean data** to reopen a saved request. Choose **Retry and continue** or **Continue saved review** when offered.
 - If sign-in expires, renew it with the same terminal command. Go to **Beta settings → Sign in and tester setup**, select **Reconnect my gcloud account**, then check access.

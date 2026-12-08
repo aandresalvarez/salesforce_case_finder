@@ -516,3 +516,98 @@ def test_history_can_resume_verified_sources_once_from_a_reopened_request(render
         assert attempts == [("resume_run", {"checkpoint_sha256": "c" * 64},
                              {"run_id": "run-synthetic", "request_id": "resume-" + "c" * 64})]
     asyncio.run(check())
+
+
+def _review_view():
+    package = {"version": 2, "package_sha256": "e" * 64}
+    result = {"packages": [package], "contract": {"requirements": [
+        {"id": "R1", "statement": "One row per item"},
+        {"id": "R2", "statement": "Require the return date"},
+    ]}}
+    full = {"phase": "review", "assessed": 2, "flagged": 1, "carried": 0,
+            "remaining": [], "consolidated": True}
+    part = {**full, "phase": "final-review", "remaining": ["R2"], "assessed": 1,
+            "consolidated": False}
+    saved = {**package, "run_id": "run-synthetic", "rounds": [full, part]}
+    return result, {"schema": "case360_study_progress/1", "sql_saved": True, "stale": 0,
+                    "total": 2, "pending": 0, "completed": 2, "next": "receipt",
+                    "version": 3, "source_count": 1, "receipts": 4, "blocked": 0,
+                    "pause": "UNKNOWN_CHARGE", "saved_review": saved}
+
+
+def test_conversation_and_history_show_each_pass_and_preserve_the_charge_hold(render):
+    from casefinder.ui.case360_details import history_review, study_card
+
+    result, progress = _review_view()
+    for tree in (render(history_review, progress, result, "run-synthetic"),
+                 render(study_card, progress, {}, result=result, run_id="run-synthetic")):
+        assert "Initial review · 2 of 2 assessed · 1 with open findings" in tree.text
+        assert "Final review · 1 of 2 assessed · 1 with open findings · 1 remaining" in tree.text
+        assert "2 / 2 completed" not in tree.text
+        assert "0 requirements remaining" not in tree.text
+        assert "R2 — Require the return date" in tree.text
+        assert "charge is unconfirmed" in tree.text
+        assert "Continue review" not in tree.button_labels()
+
+
+def test_rounds_require_a_matching_contract_draft_and_request():
+    from casefinder.ui.case360_details import saved_review_lines
+
+    result, progress = _review_view()
+    saved = progress["saved_review"]
+    for change in ({"version": 1}, {"package_sha256": "d" * 64}, {"run_id": "run-other"},
+                   {"rounds": [{"phase": "no-such-phase"}]}, {"rounds": None}):
+        changed = {**progress, "saved_review": {**saved, **change}}
+        assert saved_review_lines(changed, result, "run-synthetic") == ([], [])
+    first, part = saved["rounds"]
+    for change in ({"remaining": ["R3"]}, {"remaining": ["R1", "R1"]},
+                   {"assessed": True}, {"carried": 1}, {"flagged": 2}, {"consolidated": True}):
+        saved["rounds"] = [first, {**part, **change}]
+        assert saved_review_lines(progress, result, "run-synthetic") == ([], [])
+    saved["rounds"] = []
+    assert saved_review_lines(progress, result, "run-synthetic")[0][-1] == (
+        "No assessments saved for this version · 2 remaining"
+    )
+    for change in ({"stale": 1}, {"total": 3}, {"unverified": True}):
+        assert saved_review_lines({**progress, **change}, result, "run-synthetic") == ([], [])
+
+
+def test_a_slow_history_response_cannot_append_an_older_drafts_counts(render, monkeypatch):
+    from nicegui import core, ui
+
+    from casefinder.ui import case360_page
+
+    client = SyntheticClient()
+    client.rows.append({**client.rows[0], "run_id": "run-other"})
+    result, progress = _review_view()
+    monkeypatch.setattr(session, "client", lambda: client)
+    monkeypatch.setattr(case360_page, "render_result", lambda res, uid, ref: ui.label("SQL " + uid))
+    tree = render(case360_history.render_history)
+    release = asyncio.Event()
+
+    async def get(method, *, run_id):
+        assert method == "get_run"
+        if run_id == "run-other":
+            await release.wait()
+        return {**client.rows[0], "run_id": run_id, "execution_status": "FAILED",
+                "study_progress": progress, "artifact": {"sha256": "d" * 64}}
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        tree.press(next(b for b in tree.buttons() if b.text == "Refresh history"))
+        await asyncio.sleep(0)
+        client.request = get
+        client.artifact = AsyncMock(return_value={**result, "execution_status": "FAILED"})
+        for item in ("run-other", "run-synthetic"):
+            with tree.client:
+                tree.of_type("Select")[0].value = [item]
+            tree.press(next(b for b in tree.buttons() if b.text == "Open selected request"))
+            await asyncio.sleep(0)
+        release.set()
+        await asyncio.sleep(0)
+        assert "SQL run-synthetic" in tree.text
+        assert "SQL run-other" not in tree.text
+        assert tree.text.count("Final review · 1 of 2 assessed") == 1
+        assert client.artifact.await_count == 1
+
+    asyncio.run(check())
