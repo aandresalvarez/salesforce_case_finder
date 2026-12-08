@@ -350,12 +350,18 @@ def render_versions(
         try:
             client = session.client()
             view = await client.request("get_run", run_id=run_id)
+            if host.is_deleted:
+                return
             ref = view.get("sql_revisions_artifact")
             records = (verified_revisions(await client.artifact(run_id, ref), result, reference)
                        if ref else [])
+            if host.is_deleted:
+                return
             reason = "Could not verify saved checks."
             checks_ref = view.get("sql_validations_artifact")
             validations = (await client.artifact(run_id, checks_ref)) if checks_ref else None
+            if host.is_deleted:
+                return
             reviews = {}
             review_errors = {}
             for record in records:
@@ -366,6 +372,8 @@ def render_versions(
                             client, record, linked, result["contract"]["requirements"])
                     except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
                         review_errors[record["revision"]] = str(error)
+                    if host.is_deleted:
+                        return
             version = records[-1]["revision"] if records else 0
             if records and on_latest_validation:
                 on_latest_validation(records[-1], matching_validation(records[-1], validations))
@@ -376,6 +384,8 @@ def render_versions(
             if (result.get("packages")
                     and "review_membership" in getattr(client, "capabilities", ())):
                 check = await client.request("review_membership", params, run_id=run_id)
+                if host.is_deleted:
+                    return
                 if check["status"] == "documented":
                     check = await client.request("review_membership",
                                                  {**params, "token": check["token"]}, run_id=run_id)
@@ -484,6 +494,7 @@ def render_versions(
 
 def render_saved_review() -> None:
     from .case360_conversation import active_request
+    from .case360_details import history_review
     from .case360_result import render_result
 
     ui.label("Saved SQL review").classes("cf-h1")
@@ -494,7 +505,16 @@ def render_saved_review() -> None:
              "here.")
     panel = ui.column().classes("w-full")
 
+    def still_open(run_id: str) -> bool:
+        if panel.is_deleted:
+            return False
+        if active_request() != run_id:
+            raise ValueError("The selected request changed. Open it again from Request history.")
+        return True
+
     async def load() -> None:
+        if panel.is_deleted:
+            return
         panel.clear()
         try:
             run_id = active_request()
@@ -502,12 +522,21 @@ def render_saved_review() -> None:
                 raise ValueError("Open a saved request first.")
             client = session.client()
             view = await client.request("get_run", run_id=run_id)
+            if not still_open(run_id):
+                return
             if not view.get("artifact"):
                 raise ValueError("This request does not have a saved result yet.")
             result = await client.artifact(run_id, view["artifact"])
+            if not still_open(run_id):
+                return
             with panel:
+                if not view.get("sql_revisions_artifact"):
+                    history_review(view.get("study_progress") or {}, result, run_id,
+                                   receipt=bool(view.get("pending_review_receipt")))
                 render_result(result, run_id, view["artifact"])
         except (RuntimeError, ValueError, OSError, TimeoutError) as error:
+            if panel.is_deleted:
+                return
             with panel:
                 ui.label(str(error))
     ui.timer(0, load, once=True)

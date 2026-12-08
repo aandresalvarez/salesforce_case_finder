@@ -148,3 +148,130 @@ def test_review_keeps_missing_evidence_separate_from_failures(local_review, stat
     asyncio.run(r.load())
     assert summary in r.tree.text
     assert "Saved SQL review · Hold" in r.tree.text
+
+
+@pytest.mark.parametrize("wait_at", ["before", "get_run", "artifact"])
+@pytest.mark.parametrize("operation_failed", [False, True])
+def test_leave_saved_review_while_opening(render, monkeypatch, wait_at, operation_failed):
+    from casefinder.ui import case360_conversation as conversation
+    from casefinder.ui import case360_sql_revisions as revisions
+
+    calls, jobs = [], []
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def delay(stage):
+        calls.append(stage)
+        if wait_at == stage:
+            started.set()
+            await resume.wait()
+            if operation_failed:
+                raise OSError("Old review is unavailable")
+
+    class Client:
+        async def request(self, method, *, run_id):
+            assert run_id == "currently-open" and method == "get_run"
+            await delay(method)
+            return {"artifact": {"sha256": "0" * 64}}
+
+        async def artifact(self, run_id, reference):
+            await delay("artifact")
+            return {"execution_status": "FAILED"}
+
+    monkeypatch.setattr(revisions.session, "client", Client)
+    monkeypatch.setattr(conversation, "active_request", lambda: "currently-open")
+    monkeypatch.setattr(revisions.ui, "timer", lambda _, fn, **kw: jobs.append(fn))
+    monkeypatch.setattr(screen, "render_result", lambda *_: calls.append("paint"))
+    tree = render(revisions.render_saved_review)
+
+    async def leave():
+        if wait_at == "before":
+            tree.client.delete()
+            await jobs[0]()
+            assert calls == []
+            return
+        pending = asyncio.create_task(jobs[0]())
+        await asyncio.wait_for(started.wait(), timeout=2)
+        tree.client.delete()
+        resume.set()
+        await pending
+        assert calls == (["get_run"] if wait_at == "get_run" else ["get_run", "artifact"])
+        assert not tree.elements
+
+    asyncio.run(leave())
+
+
+@pytest.mark.parametrize("switched", [False, True])
+def test_open_review_is_bound_to_the_selected_request(render, monkeypatch, switched):
+    from casefinder.ui import case360_conversation as conversation
+    from casefinder.ui import case360_sql_revisions as revisions
+
+    calls, jobs = [], []
+    active = ["A"]
+
+    class Client:
+        async def request(self, method, *, run_id):
+            assert method == "get_run" and run_id == "A"
+            calls.append("request")
+            return {"artifact": {"sha256": "c" * 64}}
+
+        async def artifact(self, run_id, reference):
+            assert run_id == "A"
+            calls.append("read")
+            if switched:
+                active[0] = "B"
+            return {"execution_status": "FAILED"}
+
+    monkeypatch.setattr(revisions.session, "client", Client)
+    monkeypatch.setattr(conversation, "active_request", lambda: active[0])
+    monkeypatch.setattr(revisions.ui, "timer", lambda _, fn, **kw: jobs.append(fn))
+    monkeypatch.setattr(screen, "render_result", lambda *_: calls.append("paint"))
+    tree = render(revisions.render_saved_review)
+    asyncio.run(jobs[0]())
+    assert calls == ["request", "read"] + ([] if switched else ["paint"])
+    assert ("selected request changed" in tree.text) == switched
+
+
+@pytest.mark.parametrize("wait_at", ["get_run", "revision", "checks", "review_membership"])
+def test_leave_versions_stops_the_next_read_or_decision(render, monkeypatch, wait_at):
+    from casefinder.ui import case360_sql_revisions as revisions
+
+    calls, jobs = [], []
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def delay(stage):
+        calls.append(stage)
+        if wait_at == stage:
+            started.set()
+            await resume.wait()
+
+    class Client:
+        capabilities = ("review_membership",)
+
+        async def request(self, method, params=None, *, run_id):
+            assert run_id == "open"
+            await delay(method)
+            if method == "get_run":
+                return {"sql_revisions_artifact": "revision", "sql_validations_artifact": "checks"}
+            assert params["token"] is None, "a closed page must not submit a documented decision"
+            return {"status": "documented", "token": "private"}
+
+        async def artifact(self, run_id, ref):
+            await delay(ref)
+            return {"schema": "case360_sql_review_history/1", "records": []}
+
+    monkeypatch.setattr(revisions.session, "client", Client)
+    monkeypatch.setattr(revisions.ui, "timer", lambda _, fn, **kw: jobs.append(fn))
+    tree = render(revisions.render_versions, {"packages": [{"package_sha256": "a" * 64}]},
+                  "open", {"sha256": "b" * 64}, lambda: calls.append("paint"))
+
+    async def leave():
+        task = asyncio.create_task(jobs[0]())
+        await asyncio.wait_for(started.wait(), timeout=2)
+        tree.client.delete()
+        resume.set()
+        await task
+        assert calls[-1] == wait_at
+        assert calls.count(wait_at) == 1
+        assert not tree.elements
+
+    asyncio.run(leave())

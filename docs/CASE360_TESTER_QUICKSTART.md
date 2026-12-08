@@ -9,7 +9,7 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc10-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc11-py3-none-any.whl
 casefinder
 ```
 
