@@ -66,8 +66,8 @@ class Client:
                 schema = hello.get("schema_sha256")
                 capabilities = frozenset(hello.get("capabilities", []))
                 if (hello.get("protocol") != PROTOCOL
-                        or schema not in (SCHEMA_HASH, PRE_CORRECTION_SCHEMA_HASH, PRE_DRAFT_SCHEMA_HASH,
-                                          PRE_REFERENCE_SCHEMA_HASH)
+                        or schema not in (SCHEMA_HASH, PRE_CORRECTION_SCHEMA_HASH,
+                                          PRE_DRAFT_SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH)
                         or (schema != SCHEMA_HASH and "sql_correction_requests" in capabilities)
                         or (schema in (PRE_DRAFT_SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH)
                             and "first_draft" in capabilities)

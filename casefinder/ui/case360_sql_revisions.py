@@ -476,7 +476,8 @@ def render_versions(
 
                         render_comparison(parent, record, source="the source draft")
                         if (not result.get("archived_read_only") and result.get("contract")
-                                and "sql_correction_requests" in getattr(client, "capabilities", ())):
+                                and "sql_correction_requests" in getattr(
+                                    client, "capabilities", ())):
                             from .case360_feedback import render_feedback
 
                             render_feedback(result, run_id, reference["sha256"], review_copy=record)

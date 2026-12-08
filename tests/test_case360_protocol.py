@@ -56,7 +56,8 @@ def fake(tmp_path: Path, operation: str) -> Client:
     return Client(FakeRuntime(script))
 
 
-@pytest.mark.parametrize("method", ["check_saved_references", "first_draft", "sql_correction_requests"])
+@pytest.mark.parametrize("method", [
+    "check_saved_references", "first_draft", "sql_correction_requests"])
 def test_previous_workers_can_open_history_but_cannot_claim_new_features(tmp_path, method):
     from copy import deepcopy
 

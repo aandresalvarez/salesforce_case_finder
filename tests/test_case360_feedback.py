@@ -185,7 +185,8 @@ def test_target_survives_a_conflict_without_saving_a_general_note(screen, drafts
     assert not s.submit.enabled and not s.client.rows and len(s.client.sent) == 1
     assert s.notes.value == "Check date." and target.value == 2
     assert "report changed" in s.tree.text
-    assert s.client.sent[0]["correction_target"]["sql_sha256"] == hashlib.sha256(b"SELECT 1\r\n").hexdigest()
+    assert (s.client.sent[0]["correction_target"]["sql_sha256"]
+            == hashlib.sha256(b"SELECT 1\r\n").hexdigest())
 
 
 def test_older_worker_only_offers_general_feedback(screen, drafts):
@@ -200,7 +201,8 @@ def test_older_worker_only_offers_general_feedback(screen, drafts):
 
 def test_manual_copy_choices_and_stale_links_are_separate_from_author_versions(drafts):
     copy = {"parent": {"version": 1, "package_sha256": "1" * 64, "artifact_sha256": REPORT},
-            "revision": 3, "sql": "SELECT 8", "additional_sql": [{"label": "Extra", "sql": "SELECT 9"}]}
+            "revision": 3, "sql": "SELECT 8",
+            "additional_sql": [{"label": "Extra", "sql": "SELECT 9"}]}
     choices = feedback._targets(RESULT, REPORT, copy)
     assert len(choices) == 2
     title, value = choices[1]
@@ -208,7 +210,8 @@ def test_manual_copy_choices_and_stale_links_are_separate_from_author_versions(d
     assert value["revision"] == 3 and value["sql_sha256"] == hashlib.sha256(b"SELECT 9").hexdigest()
     row = {"correction_target": value}
     assert feedback._target_name(row, choices, True) == title
-    assert "Not verified" in feedback._target_name(row, feedback._targets(RESULT, REPORT, None), True)
+    assert "Not verified" in feedback._target_name(
+        row, feedback._targets(RESULT, REPORT, None), True)
     assert "Another saved report" in feedback._target_name(row, choices, False)
     assert not feedback._targets(RESULT, "b" * 64, copy)
     assert not feedback._targets({"packages": [drafts[0], drafts[0]]}, REPORT, None)

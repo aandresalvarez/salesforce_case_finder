@@ -105,7 +105,8 @@ def _render_notes(rows: list[dict], report: str, requirements: dict[str, str],
         same_report = row.get("artifact_sha256") == report
         category = CATEGORIES.get(row.get("category"), "Feedback")
         if "correction_target" in row:
-            title = f"Correction request {row['revision']} · " + _target_name(row, choices, same_report)
+            title = (f"Correction request {row['revision']} · "
+                     + _target_name(row, choices, same_report))
         else:
             title = f"Note {row['revision']} · {category} · "
             title += "This report" if same_report else "Another saved report"
@@ -123,7 +124,8 @@ def _render_notes(rows: list[dict], report: str, requirements: dict[str, str],
                 ui.label(f"Correction time · {row['correction_minutes']:g} minutes")
 
 
-def render_feedback(result: dict, run_id: str, report: str, *, review_copy: dict | None = None) -> None:
+def render_feedback(result: dict, run_id: str, report: str, *,
+                    review_copy: dict | None = None) -> None:
     profile = preferences.read()
     options = {r["id"]: f"{r['id']} · {r['statement']}"
                for r in result["contract"]["requirements"]}
@@ -150,7 +152,8 @@ def render_feedback(result: dict, run_id: str, report: str, *, review_copy: dict
             choices = _targets(result, report, review_copy)
             target_slot.clear()
             with target_slot:
-                if not choices or "sql_correction_requests" not in getattr(client, "capabilities", ()):
+                if (not choices
+                        or "sql_correction_requests" not in getattr(client, "capabilities", ())):
                     ui.label("General feedback only. Mention the SQL version in your note.")
                     return
 
