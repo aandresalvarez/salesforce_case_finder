@@ -17,8 +17,8 @@ from .runtime import Runtime
 PROTOCOL = "case360.desktop/1"
 MAX_LINE = 256 * 1024
 SCHEMA_HASH = hashlib.sha256(Path(__file__).with_name("protocol.json").read_bytes()).hexdigest()
-# Exact predecessor, whose only difference is the absent optional reference check.
-# The protocol tests reconstruct and hash that subset from the current schema.
+# The protocol tests reconstruct both exact predecessors from the current schema.
+PRE_DRAFT_SCHEMA_HASH = "47cabb531587ad01e1b73665e67fd3b0c06be55c401a7481dcb1694ff911534c"
 PRE_REFERENCE_SCHEMA_HASH = "ca101a6e0af90c65657b7f773db8f84f005b8bf35841069fa096c221a4e52582"
 
 
@@ -65,7 +65,9 @@ class Client:
                 schema = hello.get("schema_sha256")
                 capabilities = frozenset(hello.get("capabilities", []))
                 if (hello.get("protocol") != PROTOCOL
-                        or schema not in (SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH)
+                        or schema not in (SCHEMA_HASH, PRE_DRAFT_SCHEMA_HASH,
+                                          PRE_REFERENCE_SCHEMA_HASH)
+                        or (schema != SCHEMA_HASH and "first_draft" in capabilities)
                         or (schema == PRE_REFERENCE_SCHEMA_HASH
                             and "check_saved_references" in capabilities)
                         or hello.get("max_line_bytes") != MAX_LINE):
@@ -87,6 +89,9 @@ class Client:
         await self.open()
         if method == "check_saved_references" and method not in self.capabilities:
             raise BridgeError("METHOD_UNAVAILABLE", "This beta has no installed code references.")
+        if (method == "read_artifact" and (params or {}).get("artifact_id") == "first_draft"
+                and "first_draft" not in self.capabilities):
+            raise BridgeError("METHOD_UNAVAILABLE", "This version has no separate draft preview.")
         return await self._exchange(method, params or {}, run_id, request_id or uuid.uuid4().hex)
 
     async def _exchange(self, method, params, run_id, request_id) -> dict[str, Any]:
@@ -181,7 +186,8 @@ class Client:
                 "artifact_id": reference["artifact_id"], "sha256": reference["sha256"],
                 "offset": offset, "length": 65536}, run_id=run_id)
             decoded = base64.b64decode(part["data_base64"], validate=True)
-            if (part["offset"] != offset or part["next_offset"] != offset + len(decoded)
+            if (part.get("artifact_id") != reference["artifact_id"]
+                    or part["offset"] != offset or part["next_offset"] != offset + len(decoded)
                     or part["bytes"] != total or part["sha256"] != reference["sha256"]
                     or not decoded or len(content) + len(decoded) > total):
                 raise BridgeError("ARTIFACT_CHANGED", "The result could not be verified.")

@@ -155,6 +155,60 @@ def press(tree, label):
     tree.press(next(b for b in tree.buttons() if b.text == label))
 
 
+@pytest.mark.parametrize("active", [True, False])
+def test_detached_preview_survives_a_failed_review_without_replacing_its_result(
+    render, monkeypatch, active
+):
+    class Resumed(IntakeClient):
+        reads = 0
+        drafts = 0
+
+        def view(self):
+            self.reads += 1
+            return {**super().view(), "draft_available": True,
+                    "execution_status": "RUNNING" if active and self.reads == 1 else "FAILED",
+                    "artifact": {"artifact_id": "result", "sha256": "a" * 64},
+                    "first_draft_artifact": {"artifact_id": "first_draft", "sha256": "b" * 64}}
+
+        async def artifact(self, run_id, reference):
+            if reference["artifact_id"] == "first_draft":
+                self.drafts += 1
+                return {"packages": [{"version": 1,
+                                      "package": {"cohort": {"sql": "SELECT 55 AS card"}}}]}
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                result.update(execution_status="FAILED", quality_status="HOLD", packages=[],
+                              contract={"requirements": []}, scope_confirmation_required=False)
+            return result
+
+    client = Resumed(analyzed=True)
+    reports = []
+    render_report = flow.render_result
+
+    def track_report(result, run, reference, *args):
+        reports.append((result["execution_status"], result["packages"], reference["artifact_id"]))
+        render_report(result, run, reference, *args)
+
+    monkeypatch.setattr(flow, "render_result", track_report)
+    client.state["questions"][0].update(answer="At the first visit", status="answered")
+    tree, restore = setup(render, monkeypatch, client)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for n in range(2):
+                await restore()
+                assert "First SQL draft saved. Review is incomplete." in tree.text
+                assert "SELECT 55 AS card" in tree.text
+                assert reports == [("FAILED", [], "result")] * (n + 1)
+                assert "Prepare a new draft from V1" not in tree.button_labels()
+                assert client.drafts == n + 1
+        assert not any(m in {"resume_run", "prepare_intake", "authorize_run", "start_run"}
+                       for m, _ in client.calls)
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("saved_sql", [False, True])
 def test_reopened_technical_filter_gap_preserves_answers_and_does_not_launch(
     render, monkeypatch, saved_sql

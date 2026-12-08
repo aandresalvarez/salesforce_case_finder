@@ -198,7 +198,7 @@ wheels = [
 
 [[package]]
 name = "casefinder"
-version = "2.2.3rc11"
+version = "2.2.3rc12"
 source = { editable = "." }
 dependencies = [
     { name = "certifi" },
