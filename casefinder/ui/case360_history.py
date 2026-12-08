@@ -16,7 +16,9 @@ from .case360_details import (
     local_checkpoint_message,
     pending_draft_receipt,
     render_json,
+    review_available,
     review_receipt_message,
+    saved_review_lines,
     saved_sources_message,
 )
 from .case360_patient_checks import render_saved_repair, saved_repair_candidate
@@ -40,6 +42,20 @@ def checkpoint_message(proof: dict) -> str:
     if proof.get("reused_generation") is False:
         return "Saved progress verified. Continue drafting within the remaining budget."
     return "Verified checkpoint. Previously generated SQL and recorded charges will be reused."
+
+
+def _paused_review(view: dict, result: dict, run_id: str) -> dict | None:
+    """Only check automatically when the saved review identifies the displayed SQL."""
+    progress = view.get("study_progress") or {}
+    if (view.get("mode") != "request" or view.get("sql_revisions_artifact")
+            or view.get("execution_status") not in {"FAILED", "INTERRUPTED"}
+            or result.get("execution_status") not in {"FAILED", "INTERRUPTED"}
+            or view.get("pending_review_receipt") or result.get("archived_read_only")
+            or not isinstance(progress, dict) or progress.get("pause") != "INTERRUPTION"
+            or progress.get("next") != "review" or not progress.get("pending")
+            or not saved_review_lines(progress, result, run_id)[0]):
+        return None
+    return progress
 
 
 async def _installed_references(client, run_id: str, pins: dict) -> dict:
@@ -235,6 +251,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         selected.clear()
         with selected:
             notice = ui.label("")
+            recovery = ui.column().classes("w-full gap-2")
             preview = ui.column().classes("w-full")
             details = ui.column().classes("w-full")
         shown = None
@@ -290,9 +307,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 automatic = saved_repair_candidate(result or {}, view) and (
                     "saved_patient_repair" in getattr(c, "capabilities", ())
                 )
-                # Reserve space above large SQL and evidence sections. The draft
-                # remains readable while local verification is in progress.
-                first = ui.column().classes("w-full") if automatic else None
+                paused = _paused_review(view, result or {}, run_id)
                 if not view.get("sql_revisions_artifact"):
                     ui.label(f"Execution: {view['execution_status']}")
                     history_review(view.get("study_progress") or {}, result or {}, run_id,
@@ -336,15 +351,20 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                                 render_preparation(previous_run=run_id, draft=result["contract"])
                 if (view["mode"] == "request" and not (result or {}).get("archived_read_only")
                         and view["execution_status"] in {"FAILED", "INTERRUPTED", "COMPLETED"}):
-                    feedback = first if first is not None else ui.column().classes("w-full")
-                    button = ui.button(
-                        "Check saved checkpoint",
-                        on_click=lambda: inspect_checkpoint(
-                            run_id, feedback, button, result, selected
-                        ),
-                    )
-                    if automatic:
-                        await inspect_checkpoint(run_id, feedback, button, result, selected)
+                    # Render the SQL first. A slow or failed local check cannot
+                    # hide the draft or push its controls below a long query.
+                    with recovery if automatic or paused or view["execution_status"] in {
+                        "FAILED", "INTERRUPTED"
+                    } else details:
+                        feedback = ui.column().classes("w-full gap-2")
+                        button = ui.button(
+                            "Check saved checkpoint",
+                            on_click=lambda: inspect_checkpoint(
+                                run_id, feedback, button, result, selected, paused
+                            ),
+                        )
+                    if automatic or paused:
+                        await inspect_checkpoint(run_id, feedback, button, result, selected, paused)
             if (result or {}).get("packages") and not preview.is_deleted:
                 preview.clear()
             if followed and still_open(selected, run_id):
@@ -355,9 +375,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                                "to check progress without restarting it.")
 
     async def inspect_checkpoint(
-        run_id: str, feedback, button, result: dict | None, selected
+        run_id: str, feedback, button, result: dict | None, selected, paused: dict | None
     ) -> None:
-        if not button.enabled:
+        if not button.enabled or button.is_deleted or not still_open(selected, run_id):
             return
         button.disable()
         feedback.clear()
@@ -365,7 +385,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             ui.label("Checking the saved review on this computer…")
         try:
             proof = await session.client().request("prepare_resume", run_id=run_id)
-            if feedback.is_deleted:
+            if feedback.is_deleted or not still_open(selected, run_id):
                 return
             feedback.clear()
             with feedback:
@@ -397,8 +417,23 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     return
                 if proof.get("resume_request_id"):
                     ui.label(CREDENTIAL_RETRY_MESSAGE)
-                ui.label(checkpoint_message(proof))
-                ui.code(json.dumps(proof["budget"], indent=2), language="json")
+                if paused:
+                    if (proof.get("reused_generation") is not True
+                            or not review_available(paused, proof)):
+                        ui.label("Could not verify the next review step. The saved SQL is "
+                                 "available below. No model request was sent.").props("role=status")
+                        return
+                    count = paused["pending"]
+                    unit = "requirement" if count == 1 else "requirements"
+                    ui.label(f"Review paused · {count} {unit} remaining").classes("cf-h2")
+                    ui.label("Your SQL is saved. Resume to continue the review within your "
+                             "remaining budget. You can inspect the draft below without "
+                             "starting a paid call.").props("role=status")
+                    with ui.expansion("Request budget"):
+                        ui.code(json.dumps(proof["budget"], indent=2), language="json")
+                else:
+                    ui.label(checkpoint_message(proof))
+                    ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 async def start_once() -> None:
                     if not proceed.enabled or proceed.is_deleted:
                         return
@@ -407,10 +442,14 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
 
                 proceed = ui.button("Resume verified checkpoint", on_click=start_once)
         except ERRORS as error:
-            if not feedback.is_deleted:
+            if not feedback.is_deleted and still_open(selected, run_id):
                 feedback.clear()
                 with feedback:
-                    ui.label(str(error))
+                    if paused:
+                        ui.label("Could not check the saved review. Your SQL is available "
+                                 "below. Try Check saved checkpoint again.").props("role=status")
+                    else:
+                        ui.label(str(error))
         finally:
             if not button.is_deleted:
                 button.enable()

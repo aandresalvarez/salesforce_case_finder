@@ -206,3 +206,110 @@ def test_read_only_checkpoint_cannot_reuse_a_retry_key():
     with pytest.raises(ValueError, match="could not be verified"):
         session.resume_request_id({"can_resume": False, "checkpoint_sha256": "c" * 64,
                                    "resume_request_id": "resume-retry-" + "a" * 64})
+
+
+class PausedReview(Review):
+    def __init__(self):
+        super().__init__()
+        self.progress = {
+            "schema": "case360_study_progress/1", "total": 2, "pending": 2, "completed": 0,
+            "next": "review", "pause": "INTERRUPTION", "sql_saved": True,
+            "saved_review": {"run_id": "one", "version": 1,
+                             "package_sha256": "b" * 64, "rounds": []},
+        }
+        self.proof = {
+            "mode": "resume_initial_review", "checkpoint_sha256": "d" * 64,
+            "preserves_prior_charges": True, "reused_generation": True, "can_resume": True,
+            "budget": {"remaining_usd": 4, "uncertain_reservation_usd": 0},
+        }
+        self.fail_probe = False
+
+    def view(self, run_id):
+        row = super().view(run_id)
+        if run_id == "one" and not self.active:
+            row["study_progress"] = self.progress
+        return row
+
+    async def request(self, method, params=None, *, run_id=None, request_id=None):
+        if method == "prepare_resume":
+            self.calls.append((method, run_id, request_id))
+            if self.fail_probe:
+                raise TimeoutError("private diagnostic")
+            return self.proof
+        return await super().request(method, params, run_id=run_id, request_id=request_id)
+
+    async def artifact(self, run_id, ref):
+        if ref != REPORT or run_id != "one":
+            return await super().artifact(run_id, ref)
+        return {"execution_status": "INTERRUPTED", "quality_status": "HOLD",
+                "contract": {"requirements": [
+                    {"id": "P1", "statement": "Only returned passes"},
+                    {"id": "P2", "statement": "Require a route"},
+                ]},
+                "packages": [{"version": 1, "package_sha256": "b" * 64,
+                              "package": {"cohort": {"sql": SQL}}}]}
+
+
+def test_review_checkpoint_is_checked_locally_and_double_click_only_resumes_once(
+    render, monkeypatch,
+):
+    client = PausedReview()
+
+    async def check(tree, click):
+        assert SQL in tree.text and "Review paused · 2 requirements remaining" in tree.text
+        assert "without starting a paid call" in tree.text
+        assert [m for m, _, _ in client.calls].count("prepare_resume") == 1
+        assert not any(m == "resume_run" for m, _, _ in client.calls)
+        click("Resume verified checkpoint")
+        click("Resume verified checkpoint")
+        await asyncio.wait_for(client.entered.wait(), 4)
+        assert [c for c in client.calls if c[0] == "resume_run"] == [
+            ("resume_run", "one", "resume-" + "d" * 64)
+        ]
+        assert SQL in tree.text
+
+    exercise(render, monkeypatch, client, check)
+
+
+@pytest.mark.parametrize("scenario", [
+    "expired", "stale", "other SQL", "receipt", "budget", "drafting", "different count",
+    "no proof", "decision",
+])
+def test_history_keeps_the_draft_but_never_resumes_on_open(render, monkeypatch, scenario):
+    client = PausedReview()
+    if scenario == "expired":
+        client.fail_probe = True
+    elif scenario == "stale":
+        client.progress["stale"] = 1
+    elif scenario == "other SQL":
+        client.progress["saved_review"]["package_sha256"] = "f" * 64
+    elif scenario == "receipt":
+        client.proof.update(code="REVIEW_RECEIPT_PENDING", can_resume=False)
+    elif scenario == "budget":
+        client.proof["budget"]["remaining_usd"] = 0
+    elif scenario == "drafting":
+        client.proof["reused_generation"] = False
+    elif scenario == "different count":
+        client.proof["pending_requirements"] = 1
+    elif scenario == "no proof":
+        client.proof.pop("checkpoint_sha256")
+    else:
+        client.progress.update(pause="RESEARCHER_DECISION", next="clarify")
+
+    async def check(tree, click):
+        assert SQL in tree.text and "Resume verified checkpoint" not in tree.button_labels()
+        assert not any(m == "resume_run" for m, _, _ in client.calls)
+        if scenario in {"stale", "other SQL", "decision"}:
+            assert not any(m == "prepare_resume" for m, _, _ in client.calls)
+        if scenario == "receipt":
+            assert "reservation is retained" in tree.text
+        if scenario == "expired":
+            assert "private diagnostic" not in tree.text
+            assert "Could not check the saved review" in tree.text
+            client.fail_probe = False
+            click("Check saved checkpoint")
+            await asyncio.sleep(0)
+            assert "Resume verified checkpoint" in tree.button_labels()
+            assert not any(m == "resume_run" for m, _, _ in client.calls)
+
+    exercise(render, monkeypatch, client, check)

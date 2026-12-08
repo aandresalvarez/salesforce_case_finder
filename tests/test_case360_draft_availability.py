@@ -151,3 +151,23 @@ def test_comparison_separates_a_list_change_from_a_sql_change(render):
     with tree.client:
         tree.press(next(b for b in tree.buttons() if b.text.startswith("Compare SQL")))
         assert "The SQL is identical" in tree.text and not tree.of_type("Code")
+
+
+def test_legacy_generic_stop_keeps_diagnostics_and_does_not_assert_a_valid_checkpoint(render):
+    from casefinder.ui.case360_result import render_result
+
+    _, result, _ = drafts()
+    original = "Error: The request is incompatible or incomplete."
+    result.update(execution_status="FAILED", quality_status="HOLD", contract={}, validations=[],
+                  stop_reason=original)
+    tree = render(render_result, result)
+    assert "Check the saved progress before continuing" in tree.text
+    assert original in tree.text and "Stopped: " + original not in tree.text
+    assert "Resume verified checkpoint" not in tree.button_labels()
+    assert FIRST in [x.content for x in tree.of_type("Code")]
+    result.update(execution_status="INTERRUPTED",
+                  stop_reason="The SQL draft is saved. Review paused before the next check.")
+    tree = render(render_result, result)
+    assert "Review paused before the next check" in tree.text
+    assert "Stopped:" not in tree.text
+    assert "Quality: HOLD" in tree.text and FIRST in [x.content for x in tree.of_type("Code")]

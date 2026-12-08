@@ -61,6 +61,12 @@ it while independent review is running and after an interruption. **Review
 attempt details** keeps the earlier report and any unresolved items separate.
 Opening a request never restarts a paid review.
 
+When a saved review pauses, reopen the request in **History and clean data**.
+The app checks the saved version locally and shows the remaining work above
+the SQL. Choose **Resume verified checkpoint** to continue within the remaining
+budget. If verification fails, you can still inspect the draft and retry
+**Check saved checkpoint**. Keep the draft on hold until you review the findings.
+
 If the SQL author stopped after a possible send, open the conversation and
 choose **Check saved receipt**. This checks local records without contacting
 the model. You can still inspect saved answers, evidence and existing drafts.
