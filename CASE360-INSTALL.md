@@ -13,11 +13,11 @@ PowerShell, open the folder containing the wheel and run these commands.
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc7-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc8-py3-none-any.whl
 casefinder --version
 ```
 
-Verify the displayed version is `2.2.3rc7`, then run `casefinder`. Under
+Verify the displayed version is `2.2.3rc8`, then run `casefinder`. Under
 **Settings → Manage beta installation**, select **Install from private ZIP**
 or **Update from private ZIP** and choose the ZIP as received. Open **Case
 360 Beta** in the sidebar.
