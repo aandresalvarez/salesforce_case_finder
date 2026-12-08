@@ -184,6 +184,77 @@ def test_projection_with_a_codebook_still_needs_verification_for_the_derived_fie
     assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
 
 
+def test_event_window_warning_stays_with_the_affected_delivery_and_requirement(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _render_contrasts, _window_gaps
+
+    sql = "SELECT return_date FROM library.loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    output = dict(id="returns", sql=sql, sql_sha256=digest, requirement_ids=["period"])
+    package = dict(package_sha256="a" * 64, deliveries=[output])
+    row = dict(delivery_id="returns", sql_sha256=digest, requirement_ids=["period"],
+               table="library.loans", date_columns=["return_date"], observation_sha256="c" * 64,
+               status="UNKNOWN", reason="EVENT_WINDOW_NOT_TRACED")
+    report = dict(schema="case360_condition_contrasts/1", window_gaps=[row, row])
+    assert _window_gaps(report, package) == [row]
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "Check the study period" in shown.text and "one just outside" in shown.text
+    assert "returns · library.loans" in shown.text and "return_date" in shown.text
+    assert digest[:12] in shown.text and "c" * 12 in shown.text
+    for change in (dict(sql=sql + " LIMIT 1"), dict(requirement_ids=["age"]), dict(id="loans")):
+        assert not _window_gaps(report, dict(deliveries=[{**output, **change}]))
+    assert not _window_gaps({**report, "package_sha256": "b" * 64}, package)
+    for invalid in (dict(table="bad name"), dict(status="PASS"), dict(requirement_ids=[]),
+                    dict(date_columns=[""]), dict(observation_sha256="wrong"),
+                    dict(delivery_id=[])):
+        assert not _window_gaps(dict(window_gaps=[{**row, **invalid}]), package)
+    assert _window_gaps(dict(window_gaps=[None, row, {}]), package) == [row]
+
+
+def test_confirmed_event_state_warnings_protect_sql_links_and_distinguish_counts(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _render_contrasts, _state_gaps
+
+    sql = "SELECT payment_status FROM store.payments"
+    total = "SELECT COUNT(*) FROM store.payments"
+    outputs = [
+        dict(id=name, sql=text, sql_sha256=hashlib.sha256(text.encode()).hexdigest(),
+             requirement_ids=["paid"])
+        for name, text in (("items", sql), ("total", total))
+    ]
+    pkg = dict(deliveries=outputs, package_sha256="a" * 64)
+    a, b = [
+        dict(delivery_id=d["id"], sql_sha256=d["sql_sha256"], requirement_ids=["paid"],
+             table="store.payments", status_columns=["payment_status"],
+             observation_sha256="c" * 64, status="UNKNOWN", reason="EVENT_STATUS_NOT_TRACED",
+             family="payments", usage=usage)
+        for d, usage in zip(outputs, ("DISPLAY_ONLY", "NOT_READ"), strict=True)
+    ]
+    report = dict(schema="case360_condition_contrasts/1", state_gaps=[a, a, b])
+    text = render(lambda: _render_contrasts(report, pkg)).text
+    assert text.count("a settled payment and a declined payment") == 1
+    assert "items · Reads the status" in text and "total · Does not read" in text
+    assert all(d["sql_sha256"][:12] in text for d in outputs)
+    assert "payment_status" in text and "Check the study period" not in text
+    assert _state_gaps(report, pkg) == [a, b]
+    assert not _state_gaps(dict(report, package_sha256="e" * 64), pkg)
+    for altered in (dict(sql=sql + " LIMIT 1"), dict(requirement_ids=["other"])):
+        current = dict(pkg, deliveries=[dict(outputs[0], **altered), outputs[1]])
+        assert _state_gaps(report, current) == [b]
+    for invalid in (dict(family=[]), dict(usage="applied"), dict(status="PASS"),
+                    dict(status_columns=[]), dict(table="../other"), dict(requirement_ids=[]),
+                    dict(status_columns=["bad field"]), dict(observation_sha256="old")):
+        assert not _state_gaps({"state_gaps": [dict(a, **invalid)]}, pkg)
+    assert _state_gaps({"state_gaps": [None, b]}, pkg) == [b]
+    extra = dict(a, usage="RESTRICTED", reason="EVENT_STATUS_RESTRICTED")
+    reverse = dict(report, state_gaps=[extra])
+    assert "study asks for every status" in render(lambda: _render_contrasts(reverse, pkg)).text
+    assert not _state_gaps(dict(report, state_gaps=[dict(a, usage="RESTRICTED")]), pkg)
+    assert not _state_gaps(dict(report, state_gaps=[dict(extra, usage=None)]), pkg)
+
+
 def test_event_date_warning_follows_the_delivered_statement_and_test_inventory(render):
     import hashlib
 

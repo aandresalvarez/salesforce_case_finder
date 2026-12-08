@@ -67,6 +67,15 @@ the SQL. Choose **Resume verified checkpoint** to continue within the remaining
 budget. If verification fails, you can still inspect the draft and retry
 **Check saved checkpoint**. Keep the draft on hold until you review the findings.
 
+When **Check which events count** appears, review the named outputs and
+the study rule. A query may list an event's status yet count every row.
+It can also filter out records in a study that requests every status.
+Check the individual records and the totals before using the draft.
+
+When **Check the study period** appears, compare each listed output with the
+confirmed dates. The warning identifies the source, date fields and saved SQL
+version. A time filter on one output can leave another output unrestricted.
+
 If the SQL author stopped after a possible send, open the conversation and
 choose **Check saved receipt**. This checks local records without contacting
 the model. You can still inspect saved answers, evidence and existing drafts.
