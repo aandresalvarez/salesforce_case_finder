@@ -16,7 +16,15 @@ from .case360_patient_checks import render_patient_checks
 
 
 def saved_stop_reason(reason: str) -> str:
-    if reason.removeprefix("Error: ").startswith("Repair proposal was not accepted"):
+    message = reason.removeprefix("Error: ")
+    if message.startswith("Plan contract invalid:"):
+        return ("The proposed plan does not match the confirmed scope. "
+                "Review the saved requirements before continuing. Your answers are unchanged.")
+    if (message.startswith("Package violates shared contract:")
+            and "EXTERNAL_INPUT_NOT_IN_CONTRACT:" in message):
+        return ("A study input in the draft is missing or differs from the confirmed scope. "
+                "Check the inputs before using this SQL.")
+    if message.startswith("Repair proposal was not accepted"):
         return ("The proposed correction did not pass verification. "
                 "Your saved SQL is unchanged. Review the checks before using it.")
     if reason in {
@@ -28,6 +36,24 @@ def saved_stop_reason(reason: str) -> str:
             "Your completed work is saved."
         )
     return reason
+
+
+def _show_missing_requirements(result: dict) -> None:
+    reason = str(result.get("stop_reason") or "").removeprefix("Error: ")
+    prefix = "Plan contract invalid:"
+    if not reason.startswith(prefix):
+        return
+    # Resolve identifiers only against this saved scope. Never redisplay the
+    # rejected proposal or use a newer version's requirement descriptions.
+    missing = {part.partition(":")[2] for part in reason[len(prefix):].strip().split(";")
+               if part.startswith("REQUIREMENT_OMITTED:")}
+    scope = (result.get("contract") or {}).get("requirements", result.get("requirements"))
+    details = {r["id"]: r["statement"] for r in scope or []
+               if isinstance(r, dict) and r.get("id") in missing and r.get("statement")}
+    if details:
+        with ui.expansion(f"Missing from the proposed plan ({len(details)})").classes("w-full"):
+            for key, statement in details.items():
+                ui.label(f"{key} · {statement}")
 
 
 def repair_notice(result: dict) -> str | None:
@@ -244,6 +270,31 @@ def verified_saved_review(record: dict, run_id: str, package: dict, reference: d
     return sql_hash
 
 
+def _input_status(record: dict, package: dict) -> tuple[list[str], bool]:
+    """Check this version's cohort and outputs, including pre-upgrade reports."""
+    registers = [("Cohort selection", record.get("cohort_register") or {})]
+    registers.extend((f"Output · {item['id']}", item["register"])
+                     for item in record.get("outputs", []) if item.get("register"))
+    affected = []
+    linked = False
+    for label, register in registers:
+        if register.get("valid") is False or register.get("errors"):
+            missing = {e.partition(":")[2] for e in register.get("errors", [])
+                       if re.fullmatch(r"EXTERNAL_INPUT_NOT_IN_CONTRACT:[A-Za-z_][A-Za-z0-9_]{0,127}", e)}
+            if missing:
+                label += " · Missing input " + ", ".join(sorted(missing))
+            affected.append(label)
+        elif register.get("valid") and any(p.get("name") == "case360_study_rows"
+                                            for p in register.get("parameters", [])):
+            linked = True
+    # Older local checks compared names only, even when the original package
+    # explicitly rejected the declaration. A later check cannot erase that.
+    if not affected and any(error.startswith("EXTERNAL_INPUT_NOT_IN_CONTRACT:")
+                            for error in package.get("errors", [])):
+        affected.append("Saved draft")
+    return affected, bool(record.get("study_list") and linked and not affected)
+
+
 def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
     """Show the local verdict for the exact original package that stopped in review."""
     package = result["packages"][-1]
@@ -280,7 +331,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             return
         if message.is_deleted:
             return
-        message.text = ("Saved SQL review · Hold" if record["status"] == "HOLD"
+        affected, linked = _input_status(record, package)
+        message.text = ("Saved SQL review · Hold" if record["status"] == "HOLD" or affected
                         else "Saved SQL review · Saved study checks passed")
         message.classes("text-lg font-semibold")
         with panel:
@@ -291,14 +343,15 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             pending = len(rows) - tested - failed
             ui.label(f"Local checks · SQL version {package['version']} · {len(rows)} {unit} · "
                      f"{tested} passed · {failed} failed · {pending} awaiting evidence")
-            register = record["cohort_register"]
-            if record["study_list"] and register["parameters"] and register["valid"]:
+            if affected:
+                ui.label(
+                    "The draft could not be matched to the confirmed inputs. "
+                    "Check the attached file and confirmed requirements before using the SQL."
+                ).classes("text-amber-900").props("role=status")
+                for label in dict.fromkeys(affected):
+                    ui.label(label)
+            elif linked:
                 ui.label("The attached study list is registered for this SQL.")
-            for error in register.get("errors", []):
-                if error.startswith("EXTERNAL_INPUT_NOT_IN_CONTRACT:"):
-                    name = error.partition(":")[2]
-                    ui.label(f"Required study input is missing from the scope: {name}. "
-                             "Patient selection depends on this input.")
             if record["prior_reviews_for_package"] == 0:
                 ui.label("Local checks are separate from the independent review. "
                          "No complete report is recorded for this version.")
@@ -833,6 +886,7 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
             ui.label(notice).classes("text-amber-900")
         else:
             ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
+            _show_missing_requirements(result)
     if result.get("archived_read_only"):
         ui.label("Archived SQL · Review paused").classes("cf-h2")
         ui.label("A saved decision stays with this request. The draft is unchanged. "

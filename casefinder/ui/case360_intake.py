@@ -195,8 +195,8 @@ def interrupted_sql_status(result: dict) -> str:
     if repair_notice(result):
         return "Correction on hold. Your saved draft is available below for review."
     if "EXTERNAL_INPUT_NOT_IN_CONTRACT:" in str(result.get("stop_reason") or ""):
-        return ("The original draft needs a correction. It uses input values outside the "
-                "confirmed scope. Review the study questions and saved SQL below.")
+        return ("The draft refers to an input outside the confirmed scope or a different "
+                "version of that input. Check the study list and saved requirements.")
     return "The SQL draft is saved. Its validation or review was interrupted."
 
 
