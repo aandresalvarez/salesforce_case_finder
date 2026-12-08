@@ -15,11 +15,11 @@ PowerShell, open the folder containing the wheel and run these commands.
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc16-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc17-py3-none-any.whl
 casefinder --version
 ```
 
-Verify the displayed version is `2.2.3rc16`, then run `casefinder`. Under
+Verify the displayed version is `2.2.3rc17`, then run `casefinder`. Under
 **Settings → Manage beta installation**, select **Install from private ZIP**
 or **Update from private ZIP** and choose the ZIP as received. Open **Case
 360 Beta** in the sidebar.
@@ -73,3 +73,8 @@ checkpoint** if offered. If the cost of an earlier call is uncertain, stop and
 report the request ID. Choose **Resume verified checkpoint** only when ready to
 authorize the remaining work. Do not send patient details or credentials in
 feedback.
+
+
+If Google temporarily limits permission checks, keep the same account. Wait a
+minute and select **Check my access** again. If the message persists, share
+the step and message with the pilot owner. Keep credentials and patient data private.

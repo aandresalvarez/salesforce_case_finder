@@ -472,7 +472,11 @@ async def check_access(context_file: Path) -> list[dict]:
     except SignInRequired:
         _remember_expiry(context_file, context)
         raise
-    checks = await asyncio.to_thread(_access_probes, root, settings, token)
+    try:
+        checks = await asyncio.to_thread(_access_probes, root, settings, token)
+    except SignInRequired:
+        _remember_expiry(context_file, context)
+        raise
     current = json.loads(context_file.read_text())
     if (
         _access_binding(current) == _access_binding(context)
@@ -652,6 +656,54 @@ def complete_setup(context_file: Path) -> None:
     )
 
 
+def _project_permissions(project: str, token: str) -> dict:
+    """Repeat only the read-only IAM probe, never the BigQuery job or a model call."""
+    import random
+
+    import requests
+
+    wanted = ["aiplatform.endpoints.predict", "serviceusage.services.use"]
+    url = f"https://cloudresourcemanager.googleapis.com/v1/projects/{project}:testIamPermissions"
+    check = {"name": "Model project permissions", "passed": False}
+    for attempt in range(4):
+        response = requests.post(
+            url,
+            headers={"Authorization": "Bearer " + token},
+            json={"permissions": wanted},
+            timeout=20,
+            allow_redirects=False,
+        )
+        if response.status_code not in {429, 500, 502, 503, 504}:
+            break
+        if attempt == 3:
+            break
+        # Honor a short Retry-After. Leave a longer or date-based wait to the user.
+        after = getattr(response, "headers", {}).get("Retry-After")
+        delay = 2 ** (attempt + 1)
+        if after is not None:
+            if not re.fullmatch(r"[0-9]{1,3}", after) or int(after) > 10:
+                break
+            delay = max(delay, int(after))
+        time.sleep(delay + random.random())
+    if response.status_code == 200:
+        granted = response.json().get("permissions", [])
+        if isinstance(granted, list) and all(item in granted for item in wanted):
+            return {**check, "passed": True, "detail": (
+                "Project permissions checked. Model availability is checked on your first request."
+            )}
+        return {**check, "detail": "Your account needs Vertex AI and quota access to the pilot project."}
+    if response.status_code == 401:
+        raise SignInRequired("Reconnect your Google account to check access.")
+    if response.status_code == 403:
+        return {**check, "detail": "Google denied the permission check. Ask the pilot owner to check your access."}
+    problem = (
+        "Google temporarily limited permission checks."
+        if response.status_code == 429
+        else "Google could not confirm project permissions."
+    )
+    return {**check, "temporary": True, "detail": problem + " Wait and select Check my access again."}
+
+
 def _access_probes(root: Path, settings: dict, token: str) -> list[dict]:
     import requests
 
@@ -696,23 +748,5 @@ def _access_probes(root: Path, settings: dict, token: str) -> list[dict]:
             else "Your account needs permission to create BigQuery jobs in the pilot project.",
         }
     )
-    wanted = ["aiplatform.endpoints.predict", "serviceusage.services.use"]
-    response = requests.post(
-        f"https://cloudresourcemanager.googleapis.com/v1/projects/{settings['vertex_project']}:testIamPermissions",
-        headers=headers,
-        json={"permissions": wanted},
-        timeout=20,
-        allow_redirects=False,
-    )
-    granted = response.json().get("permissions", []) if response.status_code == 200 else []
-    checks.append(
-        {
-            "name": "Model project permissions",
-            "passed": set(wanted) <= set(granted),
-            "detail": "Project permissions checked. "
-            "Model availability is checked on your first request."
-            if set(wanted) <= set(granted)
-            else "Your account needs Vertex AI and quota access to the pilot project.",
-        }
-    )
+    checks.append(_project_permissions(settings["vertex_project"], token))
     return checks

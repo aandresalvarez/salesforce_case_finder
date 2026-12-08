@@ -325,6 +325,61 @@ def test_access_checks_never_execute_sql_or_call_a_model(install, monkeypatch):
     assert not any("generateContent" in url or "aiplatform.googleapis" in url for url, _ in calls)
 
 
+@pytest.mark.parametrize(
+    "codes, expected, retryable, attempts",
+    [
+        ([429, 200], True, False, 2),
+        ([503, 429, 200], True, False, 3),
+        ([429] * 4, False, True, 4),
+        ([503] * 4, False, True, 4),
+        ([403], False, False, 1),
+        ([200], False, False, 1),
+    ],
+)
+def test_iam_setup_retry_is_bounded_and_preserves_denials(
+    monkeypatch, codes, expected, retryable, attempts
+):
+    seen, waits = [], []
+    permissions = ["aiplatform.endpoints.predict", "serviceusage.services.use"]
+
+    def request(url, **kwargs):
+        assert url == "https://cloudresourcemanager.googleapis.com/v1/projects/pilot:testIamPermissions"
+        assert kwargs["json"] == {"permissions": permissions} and not kwargs["allow_redirects"]
+        seen.append(url)
+        return SimpleNamespace(
+            status_code=codes[len(seen) - 1], headers={"Retry-After": "4"},
+            json=lambda: {"permissions": permissions if len(codes) > 1 else permissions[:1]},
+        )
+
+    monkeypatch.setattr("requests.post", request)
+    monkeypatch.setattr(onboarding.time, "sleep", waits.append)
+    answer = onboarding._project_permissions("pilot", "fake-secret")
+    assert answer["passed"] is expected
+    assert bool(answer.get("temporary")) is retryable
+    assert len(seen) == attempts and len(waits) == attempts - 1
+    assert all(4 <= seconds < 11 for seconds in waits)
+    assert "fake-secret" not in str(answer)
+    if retryable:
+        assert "Check my access again" in answer["detail"]
+
+
+@pytest.mark.parametrize("after", ["300", "Wed, 01 Jan 2031 00:00:00 GMT"])
+def test_long_iam_wait_does_not_block_the_window_or_repeat(monkeypatch, after):
+    def limited(*args, **kwargs):
+        return SimpleNamespace(status_code=429, headers={"Retry-After": after})
+
+    monkeypatch.setattr("requests.post", limited)
+    monkeypatch.setattr(onboarding.time, "sleep", lambda t: pytest.fail("unexpected retry"))
+    result = onboarding._project_permissions("pilot", "token")
+    assert not result["passed"] and result["temporary"] and "limited" in result["detail"]
+
+
+def test_iam_expiry_requires_reconnection(monkeypatch):
+    monkeypatch.setattr("requests.post", lambda *a, **kw: SimpleNamespace(status_code=401))
+    with pytest.raises(onboarding.SignInRequired):
+        onboarding._project_permissions("pilot", "token")
+
+
 def test_token_identity_mismatch_is_rejected_without_exposing_tokens(install, monkeypatch):
     _, context = install
     credential = type(

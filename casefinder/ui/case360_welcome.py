@@ -134,11 +134,15 @@ def render_welcome() -> None:
                                 )
                                 ui.label(item["name"] + ": " + item["detail"])
                     ready = onboarding.access_ready(json.loads(context_file.read_text()))
-                    access_status.text = (
-                        "Access checks passed. You're ready to continue."
-                        if ready
-                        else "Some access is missing. Check VPN and review the details below."
-                    )
+                    if ready:
+                        access_status.text = "Access checks passed. You're ready to continue."
+                    elif any(item.get("temporary") for item in checks):
+                        access_status.text = (
+                            "Google could not finish the permission check. Your account is still "
+                            "connected. Wait a minute, then select Check my access again."
+                        )
+                    else:
+                        access_status.text = "Some access is missing. Check VPN and review the details below."
                 except onboarding.SetupError as error:
                     access_status.text = str(error)
                 except Exception:  # noqa: BLE001 - never expose credential diagnostics
