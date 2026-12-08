@@ -9,7 +9,12 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import session
-from .case360_details import local_checkpoint_message, render_json, review_receipt_message
+from .case360_details import (
+    local_checkpoint_message,
+    render_json,
+    review_receipt_message,
+    saved_sources_message,
+)
 from .case360_patient_checks import render_saved_repair, saved_repair_candidate
 
 ERRORS = (RuntimeError, OSError, ValueError, TimeoutError)
@@ -23,6 +28,9 @@ def checkpoint_message(proof: dict) -> str:
                     "drafting. It will reuse the saved plan and keep both recorded charges.")
         return ("Scope verified. The beta can resume planning within the remaining budget. "
                 "There is no SQL draft yet.")
+    if sources := saved_sources_message(proof):
+        return (f"{sources} Continue to draft SQL using the saved sources and remaining budget. "
+                "Previous charges are included.")
     if proof.get("resumes_author_cursor"):
         return "Verified checkpoint. Continue from the saved author response."
     if proof.get("reused_generation") is False:
@@ -275,7 +283,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 if proof.get("saved_patient_repair"):
                     render_saved_repair(result or {}, proof, lambda: resume(run_id, proof))
                     return
-                if proof.get("code") in {"CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD"}:
+                if proof.get("code") in {
+                    "CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD", "RECOVERY_BUDGET_HOLD"
+                }:
                     message = local_checkpoint_message(proof)
                     ui.label(message or "Saved progress could not be verified.")
                     return
@@ -289,8 +299,13 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     return
                 ui.label(checkpoint_message(proof))
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
-                ui.button("Resume verified checkpoint",
-                          on_click=lambda: resume(run_id, proof))
+                async def start_once() -> None:
+                    if not proceed.enabled or proceed.is_deleted:
+                        return
+                    proceed.disable()
+                    await resume(run_id, proof)
+
+                proceed = ui.button("Resume verified checkpoint", on_click=start_once)
         except ERRORS as error:
             if not feedback.is_deleted:
                 feedback.clear()

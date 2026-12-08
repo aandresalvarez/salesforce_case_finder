@@ -43,6 +43,11 @@ menu entry; the ZIP includes the pilot runtime and documentation. See the
 [beta installation guide](CASE360-INSTALL.md) and the
 [analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
 
+If source research stopped before the first draft, open **History and clean data**,
+select the request and choose **Check saved checkpoint**. When the plan, source
+records and receipts match, **Resume verified checkpoint** continues at SQL
+drafting. Open evidence checks remain visible for review.
+
 Open a request in **History and clean data** to inspect its saved SQL while a
 review is pending. A rejected correction leaves the existing SQL in place.
 When checks are unavailable the beta labels the draft for review and lets you
@@ -125,7 +130,7 @@ cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any
 ```
 
 The private pilot owner supplies the candidate wheel
-`casefinder-2.2.3rc8-py3-none-any.whl` and the companion ZIP for your system.
+`casefinder-2.2.3rc9-py3-none-any.whl` and the companion ZIP for your system.
 Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
 A partial source review keeps the draft visible and lists the evidence still missing for that version.
 [Private pilot setup](CASE360-INSTALL.md)
