@@ -11,7 +11,8 @@ def draft():
     digest = "9" * 64
     report = {"schema": "case360_partial_evidence_review/1", "verdict": "HOLD",
               "package_sha256": digest, "review_complete": False,
-              "pending_evidence": [{"requirement_ids": ["R3"], "question": "Which time records arrival?",
+              "pending_evidence": [{"requirement_ids": ["R3"],
+                                    "question": "Which time records arrival?",
                                     "next_lookup": "Check the visit dictionary."}],
               "findings": [{"requirement_id": "R2", "finding": "A second timestamp is available.",
                             "result_sha256": "c" * 64}]}
