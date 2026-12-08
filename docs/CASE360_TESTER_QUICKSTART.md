@@ -7,12 +7,12 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc13-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc14-py3-none-any.whl
 casefinder --version
 casefinder
 ```
 
-2. Check that the version is `2.2.3rc13`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
+2. Check that the version is `2.2.3rc14`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
 3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
 
 ## Connect your own account
@@ -52,6 +52,12 @@ draft and expand **Review attempt details** for the status of that attempt.
 Select **Check saved checkpoint** to see whether it is safe to continue.
 Only **Resume verified checkpoint** starts work from that checkpoint.
 Keep the SQL under review while any checks are unresolved.
+
+If drafting stopped before the first SQL appeared, select **Check saved receipt**
+when offered. This checks the saved request without sending it again. A pending
+receipt means the service may have received the request. The amount stays reserved.
+Keep the request in history. If it remains pending, give the pilot owner the short
+reference shown on screen. Do not start a duplicate request.
 
 - You can open a different request while the beta checks saved evidence. Reopen the original request to see its findings. If a local check fails to load, select **Retry saved checks**. This reads the saved evidence without calling the model.
 - **Awaiting evidence** means the saved checks cannot yet establish whether a requirement is met. Open **Review findings and evidence** to see which items need attention. Keep the draft under review while a hold is open.
