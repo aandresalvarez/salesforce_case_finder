@@ -375,7 +375,9 @@ def test_restores_request_and_shared_answer_across_audience_views(render, monkey
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("outcome", ["ready", "refused_again", "unsettled", "history", "budget"])
+@pytest.mark.parametrize(
+    "outcome", ["ready", "refused_again", "unsettled", "history", "budget", "credential"]
+)
 def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(
     render, monkeypatch, outcome
 ):
@@ -397,6 +399,8 @@ def test_first_unsent_review_is_checked_locally_and_retried_once_during_build(
             if method == "prepare_resume":
                 self.calls.append((method, params))
                 return {
+                    **({"resume_request_id": "resume-retry-" + "a" * 64}
+                       if outcome == "credential" else {}),
                     "can_resume": True,
                     "checkpoint_sha256": "c" * 64,
                     "reused_generation": True,
@@ -694,7 +698,7 @@ def test_prepare_original_sql_without_creating_a_fake_user_revision(render, monk
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("verified", [True, False, None])
+@pytest.mark.parametrize("verified", [True, False, None, "renewed"])
 @pytest.mark.parametrize("interruption", ["planning", "draft", "review"])
 def test_saved_sql_continues_only_from_verified_checkpoint(
         render, monkeypatch, verified, interruption):
@@ -718,11 +722,15 @@ def test_saved_sql_continues_only_from_verified_checkpoint(
                             "code": "CHECKPOINT_READ_ONLY", "mode": mode,
                             "reused_generation": interruption == "review",
                             "reuses_confirmed_plan": interruption == "planning"}
+                if verified == "renewed":
+                    return {"can_resume": True, "checkpoint_sha256": "c" * 64,
+                            "resume_request_id": "resume-retry-" + "a" * 64}
                 return {"can_resume": verified, "checkpoint_sha256": "c" * 64}
             if method == "resume_run":
                 self.calls.append((method, copy.deepcopy(params)))
                 assert kwargs["run_id"] == "synthetic"
-                assert kwargs["request_id"] == "resume-" + "c" * 64
+                key = "resume-retry-" + "a" * 64 if verified == "renewed" else "resume-" + "c" * 64
+                assert kwargs["request_id"] == key
                 self.resumed = True
                 return {**self.view(), "execution_status": "RUNNING"}
             if method == "get_run" and self.resumed:

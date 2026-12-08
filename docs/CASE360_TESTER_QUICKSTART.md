@@ -7,12 +7,12 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc12-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc13-py3-none-any.whl
 casefinder --version
 casefinder
 ```
 
-2. Check that the version is `2.2.3rc12`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
+2. Check that the version is `2.2.3rc13`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
 3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
 
 ## Connect your own account
@@ -56,6 +56,7 @@ Keep the SQL under review while any checks are unresolved.
 - You can open a different request while the beta checks saved evidence. Reopen the original request to see its findings. If a local check fails to load, select **Retry saved checks**. This reads the saved evidence without calling the model.
 - **Awaiting evidence** means the saved checks cannot yet establish whether a requirement is met. Open **Review findings and evidence** to see which items need attention. Keep the draft under review while a hold is open.
 - If you see **Partial source review**, open **Evidence to verify**. Each item identifies the affected requirements and the next source to check. The draft remains on hold. Reopen it from history to inspect the same version. A new draft needs its own review.
+- If sign-in expires, renew your session with the same account. Open the request in **History and clean data**, choose **Check saved checkpoint** and then **Resume verified checkpoint**. The beta checks that the previous attempt stopped before sending any new work. A pending charge still needs its receipt. You can read an existing draft while you wait.
 - If you see **Review incomplete**, you can read the saved SQL. Use **Reload saved versions** to check the local records again. This button does not start a new analysis.
 - If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.

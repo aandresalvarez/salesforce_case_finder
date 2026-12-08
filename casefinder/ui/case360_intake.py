@@ -27,6 +27,7 @@ from .case360_conversation import (
     render_sources,
 )
 from .case360_details import (
+    CREDENTIAL_RETRY_MESSAGE,
     local_checkpoint_message,
     render_json,
     review_available,
@@ -120,6 +121,7 @@ def review_restart_key(proof: dict, result: dict, view: dict, *, active_build: b
     checkpoint = proof.get("checkpoint_sha256")
     if (
         active_build
+        and "resume_request_id" not in proof
         and result.get("packages")
         and not view.get("sql_revisions_artifact")
         and result.get("execution_status") == "FAILED"
@@ -1258,13 +1260,15 @@ def render(*, run_id: str | None = None) -> None:
                         "resume_run",
                         {"checkpoint_sha256": key},
                         run_id=saved_id,
-                        request_id="resume-" + key,
+                        request_id=session.resume_request_id(local_proof),
                     )
                     # A second interruption needs fresh evidence and an explicit
                     # Continue. Never loop on expired credentials.
                     await inspect(resumed)
                     return
-                if local_proof.get("first_unsent_review") and local_proof.get("can_resume"):
+                if local_proof.get("resume_request_id") and local_proof.get("can_resume"):
+                    recovery_note = CREDENTIAL_RETRY_MESSAGE
+                elif local_proof.get("first_unsent_review") and local_proof.get("can_resume"):
                     recovery_note = (
                         "The first review request was never sent or charged. "
                         "Continue to review the existing SQL without drafting it again."
@@ -1545,7 +1549,7 @@ def render(*, run_id: str | None = None) -> None:
                 "resume_run",
                 {"checkpoint_sha256": proof["checkpoint_sha256"]},
                 run_id=c.run_id,
-                request_id="resume-" + proof["checkpoint_sha256"],
+                request_id=session.resume_request_id(proof),
             )
             await inspect(view)
         except ERRORS as error:

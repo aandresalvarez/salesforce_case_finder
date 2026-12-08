@@ -31,6 +31,7 @@ class Review:
         self.reading = asyncio.Event()
         self.release = asyncio.Event()
         self.detached = True
+        self.retry = False
 
     def view(self, run_id):
         row = {"revision": 1, "run_id": run_id, "mode": "request",
@@ -50,7 +51,8 @@ class Review:
         if method == "list_runs":
             return {"total": 2, "runs": [self.view("one"), self.view("second")]}
         if method == "prepare_resume":
-            return {"can_resume": True, "verified_checkpoint": True, "budget": {},
+            retry = {"resume_request_id": "resume-retry-" + "a" * 64} if self.retry else {}
+            return {**retry, "can_resume": True, "verified_checkpoint": True, "budget": {},
                     "checkpoint_sha256": "c" * 64, "mode": "resume_desktop_generation",
                     "reused_generation": False}
         if method == "resume_run":
@@ -113,23 +115,26 @@ def exercise(render, monkeypatch, client, task):
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("scenario", ["resume", "reopen", "failed", "previous protocol"])
+@pytest.mark.parametrize("scenario", ["resume", "reopen", "failed", "previous protocol", "renewed"])
 def test_live_recovery(render, monkeypatch, scenario):
     client = Review(active=scenario == "reopen")
     client.failure = scenario == "failed"
+    client.retry = scenario == "renewed"
     client.detached = scenario != "previous protocol"
 
     async def check(tree, click):
         if scenario != "reopen":
             click("Check saved checkpoint")
             await asyncio.sleep(0)
+            assert ("Sign-in stopped the previous attempt" in tree.text) == client.retry
             click("Resume verified checkpoint")
             click("Resume verified checkpoint")
         await asyncio.wait_for(client.entered.wait(), 4)
         assert SQL in tree.text and PHASE.lower() in tree.text.lower()
         assert client.artifacts.count(("one", FIRST)) == 1
         dispatches = [c for c in client.calls if c[0] == "resume_run"]
-        expected = [] if scenario == "reopen" else [("resume_run", "one", "resume-" + "c" * 64)]
+        key = "resume-retry-" + "a" * 64 if client.retry else "resume-" + "c" * 64
+        expected = [] if scenario == "reopen" else [("resume_run", "one", key)]
         assert dispatches == expected
         client.finish.set()
         await asyncio.wait_for(client.completed.wait(), 3)
@@ -187,3 +192,17 @@ def test_a_failed_read_keeps_the_other_artifact_and_does_not_restart(
         assert not any(c[0] == "resume_run" for c in client.calls)
 
     exercise(render, monkeypatch, client, check)
+
+
+@pytest.mark.parametrize("retry", [None, 7, "", "resume-" + "a" * 64,
+                                   "resume-retry-" + "f" * 63, "resume-retry-" + "A" * 64])
+def test_bad_retry_never_falls_back_to_the_old_receipt(retry):
+    with pytest.raises(ValueError, match="could not be verified"):
+        session.resume_request_id({"can_resume": True, "checkpoint_sha256": "c" * 64,
+                                   "resume_request_id": retry})
+
+
+def test_read_only_checkpoint_cannot_reuse_a_retry_key():
+    with pytest.raises(ValueError, match="could not be verified"):
+        session.resume_request_id({"can_resume": False, "checkpoint_sha256": "c" * 64,
+                                   "resume_request_id": "resume-retry-" + "a" * 64})
