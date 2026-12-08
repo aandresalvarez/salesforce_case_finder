@@ -206,6 +206,7 @@ dependencies = [
     { name = "nicegui" },
     { name = "packaging" },
     { name = "pywebview" },
+    { name = "requests" },
 ]
 
 [package.optional-dependencies]
@@ -229,8 +230,10 @@ requires-dist = [
     { name = "playwright", marker = "extra == 'dev'", specifier = ">=1.40" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pywebview", specifier = ">=5.4,<6" },
+    { name = "requests", specifier = ">=2.32" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
 ]
+provides-extras = ["ask", "dev"]
 
 [[package]]
 name = "certifi"

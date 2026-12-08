@@ -5,7 +5,7 @@ in BigQuery. It runs on your own laptop and signs in as you. Archive search
 keeps its results in memory; the optional Case 360 Beta stores your research
 requests locally as described below.
 
-**Version 2.2.2** · macOS and Windows · [full specification](SPECS.md)
+**Candidate 2.2.3** · macOS and Windows · [full specification](SPECS.md)
 
 Everything through **Uninstall** is for people who use the app. Everything after
 it is for people who change it.
@@ -36,10 +36,13 @@ Two slices of the archive are available, switchable in Settings:
 
 ## Case 360 Beta
 
-Select **Case 360 Beta** in the sidebar to open your installed beta with one
-click. Use **Settings → Manage beta installation** to install or update the
-private pilot ZIP supplied by the pilot owner. The public wheel includes the
-menu entry; the ZIP includes the pilot runtime and documentation. See the
+The candidate is awaiting private storage approval. The download links for
+2.2.3 and automatic installation take effect only after release.
+
+After release, run `casefinder --update`, open Case Finder and select
+**Case 360 Beta**. The app opens an existing copy or installs the approved
+package for your system with your own gcloud account. **Settings → Manage
+beta installation** accepts a private ZIP for recovery. See the
 [beta installation guide](CASE360-INSTALL.md) and the
 [analyst quick start](docs/CASE360_TESTER_QUICKSTART.md).
 
@@ -153,7 +156,7 @@ the window was opened before the install finished: close it and open another.
 is nothing to download first:
 
 ```bash
-uv tool install --python 3.13 "https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.2/casefinder-2.2.2-py3-none-any.whl"
+uv tool install --python 3.13 "https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.3/casefinder-2.2.3-py3-none-any.whl"
 ```
 
 Keep the `--python 3.13`. Case Finder does not run on Python 3.14 yet, and
@@ -166,12 +169,10 @@ started before.
 If someone handed you the `.whl` file directly instead, point at the file:
 
 ```bash
-cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any.whl"
+cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.3-py3-none-any.whl"
 ```
 
-The private pilot owner supplies the candidate wheel
-`casefinder-2.2.3rc18-py3-none-any.whl` and the companion ZIP for your system.
-Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
+Use your own gcloud account for BigQuery and the models.
 A partial source review keeps the draft visible and lists the evidence still missing for that version.
 If sign-in expires, renew your session and open the request in history.
 Choose **Check saved checkpoint** and then **Resume verified checkpoint**.
@@ -208,11 +209,11 @@ quotes are required either way, because a bare `[ask]` means something else to
 the shell:
 
 ```bash
-uv tool install --force --python 3.13 "casefinder[ask] @ https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.2/casefinder-2.2.2-py3-none-any.whl"
+uv tool install --force --python 3.13 "casefinder[ask] @ https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.3/casefinder-2.2.3-py3-none-any.whl"
 ```
 
 ```bash
-uv tool install --force --python 3.13 "./casefinder-2.2.2-py3-none-any.whl[ask]"
+uv tool install --force --python 3.13 "./casefinder-2.2.3-py3-none-any.whl[ask]"
 ```
 
 That installs the mode without switching it on; see `CASEFINDER_ASK` below.
@@ -233,10 +234,10 @@ and tells you if it is not. What you already have is kept: the same Python
 version, and `[ask]` if you installed with `[ask]`. Restart the app afterwards
 to be running the new one.
 
-**On Windows the last step is yours.** Windows will not let a program replace
-its own files while it is running, so there `casefinder --update` finds the
-release and prints the one command that installs it. Close Case Finder, then
-paste that command into the same window.
+**Windows**. Close all Case Finder windows when prompted. The new updater
+waits for them to exit. Wait for **Updated** before reopening. If the old
+version prints a command instead, close Case Finder and paste that one line
+into the same terminal once. The new updater takes over on subsequent updates.
 
 A copy that has ended up on a Python Case Finder does not run on says so when
 you start it, and gives you the command that moves it onto Python 3.13.
@@ -248,7 +249,7 @@ tries to replace the program while it runs, which Windows stops partway. After
 this one time, `casefinder --update` is enough:
 
 ```bash
-uv tool install --force --python 3.13 "https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.2/casefinder-2.2.2-py3-none-any.whl"
+uv tool install --force --python 3.13 "https://github.com/aandresalvarez/salesforce_case_finder/releases/download/v2.2.3/casefinder-2.2.3-py3-none-any.whl"
 ```
 
 You do not have to remember to check: `casefinder --check` says when a newer
@@ -526,7 +527,7 @@ uv run pytest -m warehouse   # 31 tests, ~55 s
 | `test_visual.py` | Every screen renders, in its populated, empty, and failed states |
 | `test_no_corpus_data.py` | No live case data is committed — this repo is public and the corpus is not |
 | `test_packaging.py` | What is true of the wheel but not of a checkout: packaged presets, the console script, the Pythons it runs on, flags that work when the UI cannot import, nothing untracked shipping |
-| `test_update.py` | Finding the newest release and installing it on the right Python — or, on Windows, printing the command — without touching the network |
+| `test_update.py` | Finding the newest release and installing it on the right Python — including the Windows handoff — without touching the network |
 | `test_warehouse.py` | Semantics only real data can prove — opt-in, marked `warehouse` |
 
 UI tests render real NiceGUI pages into an isolated client and assert against

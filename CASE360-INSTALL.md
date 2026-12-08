@@ -1,28 +1,43 @@
-# Optional Case 360 Beta
+# Case 360 Beta for existing Case Finder users
 
-Case Finder still ships as a universal Python wheel for Mac and Windows. Its
-ordinary release updater is unchanged. In this pilot, **Case 360 Beta**
-opens the installed beta directly from the sidebar beside Search, Lists and SQL. On macOS, clicking the sidebar entry again brings the existing beta window
-to the front and keeps its current session. Installing this wheel does not authorize model calls or replace
-Case Finder's configuration.
+**Release candidate.** Automatic delivery is awaiting approval of the private
+download location. The public updater cannot install this candidate yet.
+An installed beta still opens. First installation currently requires the
+private recovery package from the pilot owner.
 
-Use the private ZIP for Apple Silicon or Windows x64 and the supplied wheel.
-Compare both SHA-256 values with the pilot owner's list before installing.
-Keep the ZIP intact. If your system blocks it, stop and report the message.
-Keep macOS and Windows security protections on. Save your work and quit Case Finder and the beta window. Install the
-wheel first, including when updating an existing installation. In Terminal or
-PowerShell, open the folder containing the wheel and run these commands.
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+## After release
+
+Use an Apple Silicon Mac with macOS 13 or later, or Windows x64.
+Save your work and close the beta and Case Finder. In Terminal or PowerShell run
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc18-py3-none-any.whl
-casefinder --version
+casefinder --update
 ```
 
-Verify the displayed version is `2.2.3rc18`, then run `casefinder`. Under
-**Settings → Manage beta installation**, select **Install from private ZIP**
-or **Update from private ZIP** and choose the ZIP as received. Open **Case
-360 Beta** in the sidebar.
+1. Wait for **Updated**. An older Windows version can print one more line to
+   paste into the same terminal. Use it once. Future updates wait for Case Finder
+   to close and finish in a separate window. Versions before 2.1.3 may need
+   the [one-time installation](README.md) first.
+2. Open Case Finder and select **Case 360 Beta** in the sidebar. It opens your
+   installed beta or downloads and checks the correct package. A second click
+   returns to the existing window where the operating system allows it.
+3. On first use, connect your own gcloud account and check access. Open your
+   request from **History and clean data**. Review any saved draft and
+   outstanding checks before continuing.
+
+## If the download stops
+
+Choose **Retry**. The app resumes a partial download when the server supports it.
+If access is denied, check your work account and ask the pilot owner about
+read access. Search, Lists, SQL, Ask when installed, and Settings remain available.
+
+For recovery only, use **Settings → Manage beta installation** and select the
+original private ZIP supplied by the pilot owner for this release. Keep it intact.
+The app rejects files that do not match its approved package. Keep Gatekeeper,
+SmartScreen and antivirus protection on. If the system blocks the app, stop
+and report the exact message. Keep your previous version and your saved work.
+
+## Access and saved work
 
 Case Finder 2.2.2 can select an empty history folder if it imports the ZIP
 itself. Updating the wheel first preserves the active history. If you already

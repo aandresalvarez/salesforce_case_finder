@@ -47,6 +47,12 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$publish" -eq 1 ]; then
+  uv run --frozen python -c 'from casefinder.case360.channel import PINS, url
+for pin in PINS.values():
+    url(pin)' || { fail "Configure the approved private delivery location before publishing."; exit 1; }
+fi
+
 # --------------------------------------------------------------------------
 # 1. A clean tree
 # --------------------------------------------------------------------------
