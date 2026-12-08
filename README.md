@@ -52,6 +52,13 @@ it while independent review is running and after an interruption. **Review
 attempt details** keeps the earlier report and any unresolved items separate.
 Opening a request never restarts a paid review.
 
+If the SQL author stopped after a possible send, open the conversation and
+choose **Check saved receipt**. This checks local records without contacting
+the model. You can still inspect saved answers, evidence and existing drafts.
+A report without SQL lets you export request details. If the charge remains
+unknown, give the time and reference shown to your project billing contact.
+Keep the request on hold until usage and the saved response are verified.
+
 Open a request in **History and clean data** to inspect its saved SQL while a
 review is pending. A rejected correction leaves the existing SQL in place.
 **Independent review** separates the initial report from a later review of

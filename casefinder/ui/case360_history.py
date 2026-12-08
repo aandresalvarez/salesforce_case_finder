@@ -11,8 +11,10 @@ from nicegui import ui
 from ..case360 import session
 from .case360_details import (
     CREDENTIAL_RETRY_MESSAGE,
+    draft_receipt_message,
     history_review,
     local_checkpoint_message,
+    pending_draft_receipt,
     render_json,
     review_receipt_message,
     saved_sources_message,
@@ -302,6 +304,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label("Last saved review step · " + progress_text(latest_review))
                 if view.get("budget"):
                     ui.code(json.dumps(view["budget"], indent=2), language="json")
+                notice_msg = draft_receipt_message(result or {}, view)
+                if notice_msg:
+                    ui.label(notice_msg).props("role=status").classes("text-amber-900")
                 if result and view.get("conversation"):
                     from .case360_conversation import open_saved_request
 
@@ -364,6 +369,13 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 return
             feedback.clear()
             with feedback:
+                if (proof.get("code") == "DRAFT_RECEIPT_PENDING"
+                        or (not proof.get("can_resume") and pending_draft_receipt(result or {}))):
+                    ui.label(review_receipt_message(
+                        proof, draft=True,
+                        simulated=(result or {}).get("ledger_is_synthetic") is True,
+                    )).props("role=status")
+                    return
                 if proof.get("saved_patient_repair"):
                     render_saved_repair(
                         result or {}, proof, lambda: resume(run_id, proof, selected)

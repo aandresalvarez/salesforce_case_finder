@@ -611,3 +611,51 @@ def test_a_slow_history_response_cannot_append_an_older_drafts_counts(render, mo
         assert client.artifact.await_count == 1
 
     asyncio.run(check())
+
+
+def test_history_checks_draft_receipt_without_reopening_analysis(render, monkeypatch):
+    from nicegui import core
+
+    class UnsettledDraft(SyntheticClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "get_run":
+                return {**self.rows[0], "execution_status": "FAILED",
+                        "pending_draft_receipt": {"phase": "generate", "charge_pico": 2 * 10**9}}
+            if method == "prepare_resume":
+                self.calls.append((method, params, kwargs))
+                await asyncio.sleep(0)
+                return {"code": "DRAFT_RECEIPT_PENDING", "can_resume": False,
+                        "receipt_check": {"status": "partial", "request_ref": "d" * 16,
+                                          "sent_at": "internal", "exception": "private"}}
+            return await super().request(method, params, **kwargs)
+
+    client = UnsettledDraft()
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    def click(label):
+        tree.press(next(b for b in tree.buttons() if b.text == label))
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            click("Refresh history")
+            await asyncio.sleep(0)
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+            for _ in range(2):
+                click("Open selected request")
+                await asyncio.sleep(0)
+                assert "SQL drafting paused" in tree.text
+                assert "less than USD 0.01" in tree.text
+                click("Check saved checkpoint")
+                click("Check saved checkpoint")
+                for _ in range(4):
+                    await asyncio.sleep(0)
+                assert "saved response is incomplete" in tree.text
+                assert "Reference " + "d" * 16 in tree.text
+                assert "internal" not in tree.text and "private" not in tree.text
+                assert "Resume verified checkpoint" not in tree.button_labels()
+        assert [m for m, _, _ in client.calls].count("prepare_resume") == 2
+        assert all(m != "resume_run" for m, _, _ in client.calls)
+
+    asyncio.run(check())
