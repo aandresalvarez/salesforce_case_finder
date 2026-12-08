@@ -584,19 +584,24 @@ def _window_gaps(report: dict, package: dict | None) -> list[dict]:
     if report.get("package_sha256", package.get("package_sha256")) != package.get("package_sha256"):
         return []
     hashes = _delivery_hashes(package)
-    linked = {d["id"]: d.get("requirement_ids") for d in package.get("deliveries", []) if d.get("id")}
+    linked = {d["id"]: d.get("requirement_ids")
+              for d in package.get("deliveries", []) if d.get("id")}
     valid = {}
     for row in rows:
-        if not isinstance(row, dict) or row.get("status") != "UNKNOWN" or row.get("reason") != "EVENT_WINDOW_NOT_TRACED":
+        if (not isinstance(row, dict) or row.get("status") != "UNKNOWN"
+                or row.get("reason") != "EVENT_WINDOW_NOT_TRACED"):
             continue
         target, source = row.get("delivery_id"), row.get("table")
         columns, ids = row.get("date_columns"), row.get("requirement_ids")
         if (
-            not isinstance(target, str) or target not in hashes or hashes[target] != row.get("sql_sha256")
-            or not isinstance(source, str) or not re.fullmatch(r"[\w-]+(?:\.[\w-]+){0,2}", source, re.ASCII)
+            not isinstance(target, str) or target not in hashes
+            or hashes[target] != row.get("sql_sha256")
+            or not isinstance(source, str)
+            or not re.fullmatch(r"[\w-]+(?:\.[\w-]+){0,2}", source, re.ASCII)
             or not re.fullmatch("[0-9a-f]{64}", str(row.get("observation_sha256")))
             or not isinstance(columns, list) or not columns
-            or not all(isinstance(c, str) and re.fullmatch(r"[A-Za-z_]\w{0,127}", c, re.ASCII) for c in columns)
+            or not all(isinstance(c, str) and re.fullmatch(r"[A-Za-z_]\w{0,127}", c, re.ASCII)
+                       for c in columns)
             or not isinstance(ids, list) or not ids or not isinstance(linked.get(target), list)
             or not all(isinstance(k, str) and k and k in linked[target] for k in ids)
         ):
@@ -611,13 +616,15 @@ def _render_window_gaps(rows: list[dict]) -> None:
     ui.label("Check the study period").classes("font-semibold")
     ui.label("These outputs may include records outside the agreed dates. "
              "Sorting by date or filtering another output does not limit which records count.")
-    ui.label("Check the event date against the study rules. Compare two records for one participant, "
+    ui.label("Check the event date against the study rules. "
+             "Compare two records for one participant, "
              "one just inside the period and one just outside.")
     for row in rows:
         ui.label(f"{row['delivery_id']} · {row['table']}").classes("font-medium break-all")
         ui.label(f"Dates read without a matching time filter: {', '.join(row['date_columns'])}. "
                  "Confirm which date represents the event.").classes("break-words")
-        ui.label(f"Requirements {', '.join(row['requirement_ids'])} · SQL {row['sql_sha256'][:12]} · "
+        ui.label(f"Requirements {', '.join(row['requirement_ids'])} · "
+                 f"SQL {row['sql_sha256'][:12]} · "
                  f"Schema {row['observation_sha256'][:12]}").classes("text-xs text-slate-600")
 
 

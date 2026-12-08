@@ -206,7 +206,8 @@ def test_event_window_warning_stays_with_the_affected_delivery_and_requirement(r
         assert not _window_gaps(report, dict(deliveries=[{**output, **change}]))
     assert not _window_gaps({**report, "package_sha256": "b" * 64}, package)
     for invalid in (dict(table="bad name"), dict(status="PASS"), dict(requirement_ids=[]),
-                    dict(date_columns=[""]), dict(observation_sha256="wrong"), dict(delivery_id=[])):
+                    dict(date_columns=[""]), dict(observation_sha256="wrong"),
+                    dict(delivery_id=[])):
         assert not _window_gaps(dict(window_gaps=[{**row, **invalid}]), package)
     assert _window_gaps(dict(window_gaps=[None, row, {}]), package) == [row]
 
