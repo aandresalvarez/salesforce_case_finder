@@ -74,7 +74,9 @@ def check_sidebar(python: Path, root: Path, env: dict[str, str], marker: Path,
     server_code = """
 from pathlib import Path
 from casefinder import data, main
+from casefinder.case360 import channel
 from nicegui import ui
+channel.downloads_folder = lambda: Path.cwd() / 'test-downloads'
 data.check_access = lambda: (True, 'Synthetic test connection')
 port = main._free_port()
 Path('test-port.txt').write_text(str(port))
@@ -102,7 +104,12 @@ ui.run(host=main.HOST, port=port, reload=False, show=False)
                 assert not marker.exists(), "Opening Settings launched the beta"
                 page.locator(".cf-rail").get_by_text("Case 360 Beta", exact=True).click()
                 launched = page.get_by_text("Case 360 Beta is opening in a separate window.")
-                expect(launched).to_be_visible(timeout=20_000)
+                try:
+                    expect(launched).to_be_visible(timeout=20_000)
+                except AssertionError:
+                    print("Synthetic companion invoked:", marker.exists())
+                    print("Rendered status:", page.locator('[role="status"]').all_text_contents())
+                    raise
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     if marker.is_file() and marker.stat().st_size:
@@ -137,7 +144,9 @@ def main() -> None:
         f"{repo}/v{args.previous_version}/casefinder-{args.previous_version}-py3-none-any.whl"
     )
     with tempfile.TemporaryDirectory(prefix="casefinder-wheel-upgrade-") as temporary:
-        root = Path(temporary)
+        # Use the actual disposable profile path. macOS aliases /var, and Windows
+        # may supply an 8.3 TEMP. Do not weaken the installer's link checks.
+        root = Path(temporary).resolve(strict=True)
         profile = root / "saved-state"
         profile.mkdir()
         saved, marker = fixture(root)

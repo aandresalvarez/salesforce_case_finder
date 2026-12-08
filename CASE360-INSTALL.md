@@ -1,28 +1,52 @@
-# Optional Case 360 Beta
+# Case 360 Beta • Private pilot
 
-Case Finder still ships as a universal Python wheel for Mac and Windows. Its
-ordinary release updater is unchanged. In this pilot, **Case 360 Beta**
-opens the installed beta directly from the sidebar beside Search, Lists and SQL. On macOS, clicking the sidebar entry again brings the existing beta window
-to the front and keeps its current session. Installing this wheel does not authorize model calls or replace
-Case Finder's configuration.
+**For existing Case Finder users after the owner confirms release.**
+You need an Apple Silicon Mac with macOS 13 or later, or Windows x64.
+Use your own work account. You do not need GitHub access.
 
-Use the private ZIP for Apple Silicon or Windows x64 and the supplied wheel.
-Compare both SHA-256 values with the pilot owner's list before installing.
-Keep the ZIP intact. If your system blocks it, stop and report the message.
-Keep macOS and Windows security protections on. Save your work and quit Case Finder and the beta window. Install the
-wheel first, including when updating an existing installation. In Terminal or
-PowerShell, open the folder containing the wheel and run these commands.
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+## Install or update
 
-```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc18-py3-none-any.whl
-casefinder --version
-```
+1. If you already have RC24, skip this step. Otherwise, save the private
+   file from the pilot owner in **Downloads**. Keep the original name and
+   leave it zipped. If your browser unpacks it, ask the owner for the
+   original file.
 
-Verify the displayed version is `2.2.3rc18`, then run `casefinder`. Under
-**Settings → Manage beta installation**, select **Install from private ZIP**
-or **Update from private ZIP** and choose the ZIP as received. Open **Case
-360 Beta** in the sidebar.
+   | Computer | File |
+   | --- | --- |
+   | Mac with Apple silicon | `Case360-Mac-rc24.zip` |
+   | Windows x64 | `Case360-Windows-rc24.zip` |
+
+2. Save your work and close the beta and Case Finder. In Terminal or PowerShell run
+
+   ```text
+   casefinder --update
+   ```
+
+   Wait for **Updated**. Older Windows versions can print one more line.
+   Close Case Finder and paste that exact line once. Future updates finish in
+   a separate window. Versions before 2.1.3 may require a one-time reinstall.
+
+3. Open Case Finder and select **Case 360 Beta**. The app checks the private
+   package, installs it and opens the beta. Allow several minutes the first
+   time. Keep the window open. Future visits reuse the installation.
+4. Connect your own gcloud account if prompted. Open **History and clean
+   data** to return to saved work. Check pending items and review every SQL
+   draft before using it.
+
+## If the beta does not open
+
+- If the file is still downloading, wait for it to finish and select **Retry**.
+- If you saved it elsewhere, use **Settings → Manage beta installation**.
+  Select **Install from private ZIP** or **Update from private ZIP** and
+  choose the original file. The app verifies it before it can run.
+- After an unsuccessful upgrade, select **Open installed beta** to return
+  to your existing version. Search, Lists, SQL, Ask when installed, and
+  Settings remain available.
+- Keep Gatekeeper, SmartScreen and antivirus protection on. If your device
+  blocks the app, stop and report the message to the pilot owner. Never
+  forward the pilot ZIP or upload it to a public site.
+
+## Access and saved work
 
 Case Finder 2.2.2 can select an empty history folder if it imports the ZIP
 itself. Updating the wheel first preserves the active history. If you already
@@ -55,10 +79,6 @@ Windows x64 uses WebView2 for the native window. If it is absent, the launcher
 opens the same localhost UI in the default browser. Mac keeps its native window.
 Windows images use installed Windows OCR language packs; documents and meeting
 notes share the same parser and workflow on both platforms.
-
-The public Case Finder update provides the beta entry. Private documentation
-and companion tools are supplied separately through the pilot owner. The existing Windows public updater continues to ask
-users to close the running app before replacing its wheel environment.
 
 
 ## Review and recover

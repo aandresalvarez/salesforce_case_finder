@@ -39,6 +39,7 @@ dependencies = [
     # python.org build on macOS, which ships with none. Already present through
     # the Google client libraries; declared for the same reason `packaging` is.
     "certifi",
+    "requests>=2.32",
     # Not used by this app's own code — `google-auth` pulls it in — and bounded
     # on Intel Macs only. cryptography stopped publishing a wheel for them at 49,
     # so without the bound uv resolves the newest and compiles it there, which

@@ -1,19 +1,50 @@
 # Case 360 Beta • Private pilot
 
-Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner gives you the Case Finder wheel and the private ZIP for your computer. Compare the SHA-256 of both files with the pilot owner’s list before installing. Keep the ZIP intact. If the operating system blocks the app, stop and report the message.
+**For existing Case Finder users after the owner confirms release.**
+You need an Apple Silicon Mac with macOS 13 or later, or Windows x64.
+Use your own work account. You do not need GitHub access.
 
 ## Install or update
 
-1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
+1. If you already have RC24, skip this step. Otherwise, save the private
+   file from the pilot owner in **Downloads**. Keep the original name and
+   leave it zipped. If your browser unpacks it, ask the owner for the
+   original file.
 
-```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc18-py3-none-any.whl
-casefinder --version
-casefinder
-```
+   | Computer | File |
+   | --- | --- |
+   | Mac with Apple silicon | `Case360-Mac-rc24.zip` |
+   | Windows x64 | `Case360-Windows-rc24.zip` |
 
-2. Check that the version is `2.2.3rc18`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
-3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
+2. Save your work and close the beta and Case Finder. In Terminal or PowerShell run
+
+   ```text
+   casefinder --update
+   ```
+
+   Wait for **Updated**. Older Windows versions can print one more line.
+   Close Case Finder and paste that exact line once. Future updates finish in
+   a separate window. Versions before 2.1.3 may require a one-time reinstall.
+
+3. Open Case Finder and select **Case 360 Beta**. The app checks the private
+   package, installs it and opens the beta. Allow several minutes the first
+   time. Keep the window open. Future visits reuse the installation.
+4. Connect your own gcloud account if prompted. Open **History and clean
+   data** to return to saved work. Check pending items and review every SQL
+   draft before using it.
+
+## If the beta does not open
+
+- If the file is still downloading, wait for it to finish and select **Retry**.
+- If you saved it elsewhere, use **Settings → Manage beta installation**.
+  Select **Install from private ZIP** or **Update from private ZIP** and
+  choose the original file. The app verifies it before it can run.
+- After an unsuccessful upgrade, select **Open installed beta** to return
+  to your existing version. Search, Lists, SQL, Ask when installed, and
+  Settings remain available.
+- Keep Gatekeeper, SmartScreen and antivirus protection on. If your device
+  blocks the app, stop and report the message to the pilot owner. Never
+  forward the pilot ZIP or upload it to a public site.
 
 ## Connect your own account
 

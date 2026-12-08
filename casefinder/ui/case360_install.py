@@ -8,7 +8,7 @@ from pathlib import Path
 
 from nicegui import app, ui
 
-from ..case360 import delivery
+from ..case360 import channel, delivery, managed
 from .components.actions import primary
 
 PACKAGE_SETTINGS = "/settings/case360"
@@ -21,32 +21,74 @@ def render_launch() -> None:
     settings.set_visibility(False)
     attempted = False
 
-    async def launch() -> None:
+    async def launch(*, retained: bool = False) -> None:
         nonlocal attempted
         # Reconnecting this page must not launch another companion window.
         if attempted:
             return
         attempted = True
+        loop = asyncio.get_running_loop()
+
+        def update(text: str) -> None:
+            if not status.is_deleted:
+                status.text = text
+
+        def report(text: str) -> None:
+            loop.call_soon_threadsafe(update, text)
+
         try:
-            result = await asyncio.to_thread(delivery.open_beta)
+            result = (await asyncio.to_thread(managed.open_retained) if retained
+                      else await asyncio.to_thread(managed.start, report))
             if result:
                 status.text = {
                     "opened": "Case 360 Beta is opening in a separate window.",
                     "starting": "Case 360 Beta is starting.",
                     "focused": "Returned to your open Case 360 Beta window.",
-                    "already_open": "Case 360 Beta is already open. Select it in the Dock.",
+                    "already_open": "Case 360 Beta is already open. Select its existing window.",
                 }[result]
                 return
             status.text = "Install Case 360 Beta from Settings to get started."
-        except (OSError, ValueError, KeyError):
-            status.text = "Case 360 Beta could not open. Check its installation in Settings."
+        except channel.DeliveryError as error:
+            status.text = str(error)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                zipfile.BadZipFile, tarfile.TarError):
+            status.text = ("Could not verify or open the beta. Your saved work is preserved. "
+                           "Retry or use Settings for recovery.")
+
+        async def retry(*, previous: bool = False) -> None:
+            nonlocal attempted
+            if retry_button.is_deleted:
+                return
+            retry_button.delete()
+            if previous_button:
+                previous_button.delete()
+            settings.set_visibility(False)
+            attempted = False
+            await launch(retained=previous)
+
+        async def previous_version() -> None:
+            await retry(previous=True)
+
+        previous_button = None
+        with status.parent_slot:
+            retry_button = primary("Retry", retry)
+            try:
+                if not retained and delivery.selected(verify_payload=False):
+                    previous_button = ui.button("Open installed beta", on_click=previous_version)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         settings.set_visibility(True)
 
-    ui.context.client.on_connect(launch)
+    async def connect() -> None:
+        await launch()
+
+    ui.context.client.on_connect(connect)
 
 
 def render_install() -> None:
-    ui.label("Case 360 Beta installation").classes("cf-h1")
+    ui.label("Case 360 Beta recovery").classes("cf-h1")
+    ui.label("For normal installation or updates, select Case 360 Beta in the sidebar. "
+             "Use a verified private ZIP here only for recovery.")
     status = ui.label().props('role="status" aria-live="polite"')
 
     def refresh() -> None:
@@ -57,7 +99,7 @@ def render_install() -> None:
             choose.text = "Repair from private ZIP"
             return
         if installed:
-            status.text = "Case 360 Beta is installed. Use a new private pilot ZIP to update it."
+            status.text = "Case 360 Beta is installed. Use a ZIP only for recovery."
             choose.text = "Update from private ZIP"
         else:
             status.text = "Choose the private pilot ZIP supplied by the pilot owner."
@@ -74,10 +116,13 @@ def render_install() -> None:
             if not files:
                 return
             status.text = "Checking and installing the beta. This can take a few minutes…"
-            await asyncio.to_thread(delivery.install_archive, Path(files[0]))
+            await asyncio.to_thread(managed.recover, Path(files[0]))
             refresh()
-            status.text = "Beta installed. Use Case 360 Beta in the menu to open it."
-        except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile, tarfile.TarError):
+            status.text = "The verified beta is installed and opening."
+        except channel.DeliveryError as error:
+            status.text = str(error)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError,
+                zipfile.BadZipFile, tarfile.TarError):
             status.text = (
                 "Installation could not finish. Select the original pilot ZIP for this computer."
             )

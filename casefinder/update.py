@@ -23,13 +23,9 @@ module is that, and nothing else. It is the only code in the app that contacts
 anything other than BigQuery, so it stays small and it sends nothing: one
 unauthenticated GET of a public release, a version comparison, and a subprocess.
 
-Except on Windows, where there is no subprocess, only the command (D37).
-Windows will not let a file be replaced while a program is using it, and during
-`casefinder --update` the files uv has to replace are the ones running the
-update. uv deletes the old environment file by file and stops at the first
-refusal, so trying anyway can leave a working copy half-deleted. On Windows this
-therefore finds the right release and Python and prints the one command that
-installs it, to be run once Case Finder has exited.
+On Windows the public command delegates to a helper outside the tool
+environment. It waits for Case Finder to exit before running uv. Older wheels
+can only print the one-time transition command.
 
 The command names its Python, every time. Left to itself,
 `uv tool install --force` rebuilds the environment on uv's default interpreter
@@ -42,6 +38,7 @@ has been released.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -254,7 +251,7 @@ def requirement(wheel_url: str) -> str:
 def run(out=None) -> int:
     """Print what is available and, if it is newer, install it. Exit code out.
 
-    0 means there is nothing to do or the update succeeded. 1 means the update
+    0 means there is nothing to do or the update succeeded or was scheduled. 1 means the update
     was wanted and did not happen, and the reason is on the line above.
 
     A copy on a Python the app does not run on is reinstalled even when nothing
@@ -316,6 +313,17 @@ def run(out=None) -> int:
 
     line = reinstall_line(release.wheel_url, python)
     if not can_replace_itself():
+        from . import windows_update
+
+        uv = shutil.which("uv")
+        status = None
+        if uv:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                status = windows_update.schedule(uv, python, requirement(release.wheel_url))
+        if status:
+            say("  Update scheduled. Close all Case Finder windows. This command can exit.")
+            say(f"  Wait for 'Updated' in the new window before reopening. Status file: {status}")
+            return 0
         # Returns 1 because the update has not happened yet, and saying 0 would
         # tell a script it had.
         say("  Windows cannot replace a program while it is running, so this last")

@@ -47,6 +47,15 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$publish" -eq 1 ]; then
+  uv run --frozen python -c 'from casefinder.case360.channel import HANDOFF, PINS, STORE, url
+if STORE:
+    for pin in PINS.values():
+        url(pin)
+elif set(HANDOFF) != set(PINS) or not all(HANDOFF.values()):
+    raise SystemExit("Missing the private package names")' || { fail "Invalid private delivery configuration."; exit 1; }
+fi
+
 # --------------------------------------------------------------------------
 # 1. A clean tree
 # --------------------------------------------------------------------------

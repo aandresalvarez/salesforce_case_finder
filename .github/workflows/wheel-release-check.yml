@@ -7,7 +7,7 @@ on:
       - '.gitattributes'
       - 'casefinder/**'
       - 'tests/**'
-      - 'tools/verify_wheel_upgrade.py'
+      - 'tools/*.py'
       - '.github/workflows/wheel-release-check.yml'
   workflow_dispatch:
     inputs:
@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -47,6 +48,30 @@ jobs:
         run: uv run --frozen pytest -q
       - name: Build the public wheel
         run: uv build --wheel
+      - name: Exercise installed legacy updaters and the Windows exit handoff
+        shell: pwsh
+        run: |
+          $previous = Join-Path $env:RUNNER_TEMP "rc24-public-source"
+          New-Item -Type Directory -Path $previous | Out-Null
+          git archive 20eebc65d55e65db51c54493226dc29a6e8a9274 -o "$previous/source.tar"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tar -xf "$previous/source.tar" -C $previous
+          uv build --wheel --out-dir "$previous/wheels" $previous
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $candidate = (Get-ChildItem dist/*.whl).FullName
+          $rc24 = (Get-ChildItem "$previous/wheels/*.whl").FullName
+          uv run --frozen python tools/check_update_command.py --wheel $candidate --rc24 $rc24 --report command-upgrade.json
+          exit $LASTEXITCODE
+      - name: Record Windows protection status without changing policy
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            Get-MpComputerStatus -ErrorAction Stop |
+              Select-Object AntivirusEnabled, RealTimeProtectionEnabled, AMServiceEnabled |
+              ConvertTo-Json | Set-Content protection.json
+          } catch { '{"status":"not reported by runner"}' | Set-Content protection.json }
+          exit 0
       - name: Install browser for the sidebar smoke test
         run: uv run --frozen playwright install chromium
       - name: Verify upgrade and saved work
@@ -62,5 +87,8 @@ jobs:
         if: always()
         with:
           name: wheel-check-${{ matrix.os }}
-          path: wheel-upgrade.json
+          path: |
+            wheel-upgrade.json
+            command-upgrade.json
+            protection.json
           retention-days: 14

@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Literal
 
-from . import package, platforms, preferences
+from . import channel, package, platforms, preferences
 
 
 def _selection(*, verify_payload: bool = True) -> tuple[Path, dict] | None:
@@ -45,10 +45,17 @@ def _legacy_digest(stream) -> str:
     return digest.hexdigest()
 
 
-def install_archive(archive: Path) -> Path:
+def install_archive(archive: Path, *, pin: channel.Pin | None = None,
+                    activate: bool = True) -> Path:
     """ZIP comes from the pilot owner, not from the public wheel update channel."""
     with tempfile.TemporaryDirectory(prefix="case360-delivery-") as temporary:
-        stage = Path(temporary).resolve()
+        workspace = Path(temporary).resolve()
+        stage = workspace / "unpacked"
+        stage.mkdir(mode=0o700)
+        if pin:
+            local = workspace / "checked.zip"
+            channel.stage_archive(archive, local, pin)
+            archive = local
         with zipfile.ZipFile(archive) as opened:
             members = opened.infolist()
             if sum(item.file_size for item in members) > 5 * 1024**3:
@@ -80,9 +87,14 @@ def install_archive(archive: Path) -> Path:
             with tarfile.open(payload) as opened:
                 opened.extractall(delivery, filter="data")
         manifest = json.loads((resources / "release.json").read_text())
+        if pin and (metadata["manifest_sha256"] != pin.manifest
+                    or manifest["release_id"] != pin.release
+                    or manifest.get("platform") != platforms.target()):
+            raise channel.DeliveryError("This package is not approved for this version.")
         platforms.restore_links(resources, manifest.get("links", {}))
         target = package.install(resources, metadata["manifest_sha256"])
-        package.activate(target)
+        if activate:
+            package.activate(target)
         return target
 
 
@@ -114,9 +126,14 @@ def _focus_mac_window(root: Path) -> OpenResult | None:
     return None
 
 
-def open_beta() -> OpenResult | None:
+def open_beta(*, confirm: bool = False) -> OpenResult | None:
     if sys.platform != "darwin":
-        return _launch_selected()
+        if os.name == "nt":
+            from .window import focus_windows
+            target = selected(verify_payload=False)
+            if target and (result := focus_windows(target)):
+                return result
+        return _launch_selected(confirm=confirm)
 
     import fcntl
 
@@ -136,10 +153,12 @@ def open_beta() -> OpenResult | None:
         # The server inherits the lock through exec. Concurrent clicks (even
         # from another Case Finder) cannot race a window still starting up.
         # Closing the last descriptor on exit releases it, including on crash.
+        if confirm:
+            return _launch_selected(lock.fileno(), confirm=True)
         return _launch_selected(lock.fileno())
 
 
-def _launch_selected(lock_fd: int | None = None) -> OpenResult | None:
+def _launch_selected(lock_fd: int | None = None, *, confirm: bool = False) -> OpenResult | None:
     selected_package = _selection()
     if selected_package is None:
         return None
@@ -151,6 +170,9 @@ def _launch_selected(lock_fd: int | None = None) -> OpenResult | None:
     # has onboarding, and a configured pilot should reopen its saved work.
     bundled_setup = "pilot-resources/bootstrap.json" in manifest["files"]
     needs_setup = bundled_setup and not context.get("authorization_policy", {}).get("live_enabled")
+    if bundled_setup and (root / "pilot-resources/development-history.json").is_file():
+        from . import onboarding
+        needs_setup |= not onboarding.history_ready(context, onboarding.pilot(root))
     start = "--setup" if needs_setup else "--review"
     log = data_root / "startup.log"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -164,7 +186,38 @@ def _launch_selected(lock_fd: int | None = None) -> OpenResult | None:
         else:
             options = {"start_new_session": True,
                        "pass_fds": (lock_fd,) if lock_fd is not None else ()}
-        subprocess.Popen(platforms.launch_command(root, start, windowed=True), env=env,
+        offset = output.tell()
+        child = subprocess.Popen(platforms.launch_command(root, start, windowed=True), env=env,
                          stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                          **options)
+    if confirm:
+        _wait_for_start(child, log, offset)
     return "opened"
+
+
+def _wait_for_start(child: subprocess.Popen, log: Path, offset: int) -> None:
+    """A successful spawn alone cannot commit an upgrade (Gatekeeper, broken SDK)."""
+    import time
+
+    deadline = time.monotonic() + 180
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        tail = b""
+        while time.monotonic() < deadline:
+            if child.poll() is not None:
+                break
+            tail = (tail + stream.read(65536))[-65536:]
+            if b"NiceGUI ready to go on http://127.0.0.1:" in tail:
+                return
+            time.sleep(0.25)
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=10)
+    raise channel.DeliveryError(
+        "Case 360 Beta could not start. Check your device security policy. "
+        "Your previous installation and requests are preserved."
+    )
