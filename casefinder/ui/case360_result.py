@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 from nicegui import ui
 
-from ..case360 import preferences, session
+from ..case360 import session
 from .case360_details import pending_draft_receipt, render_json
 from .case360_patient_checks import render_patient_checks
 
@@ -962,63 +962,13 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
 
 
 def render_delivery_actions(result: dict, run_id: str, reference: dict) -> None:
-    profile = preferences.read()
-    status = ui.label("Feedback is versioned and does not change the reviewer's original notes.")
-    revision = 0
-    with ui.expansion("Analyst feedback").classes("w-full"):
-        analyst = ui.input("Analyst", value=profile["analyst"])
-        environment = ui.input("Environment / installation", value=profile["environment"])
-        useful = ui.select({"unset": "Not assessed", "yes": "Useful", "no": "Not useful"},
-                           value="unset", label="Usefulness")
-        options = {r["id"]: r["statement"] for r in result["contract"]["requirements"]}
-        requirements = ui.select(options,
-                                 multiple=True, value=[], label="Affected requirements")
-        category = ui.select(["general", "missing_source", "incorrect_source", "omission",
-                              "semantic_failure"], value="general", label="Feedback category")
-        proposal = ui.textarea("Analyst correction or proposal").classes("w-full")
-        minutes = ui.number("Correction time (minutes, optional)", min=0, value=None)
-        notes = ui.column().classes("w-full")
+    from .case360_feedback import render_feedback
 
-        async def refresh_feedback() -> None:
-            nonlocal revision
-            try:
-                c = session.client()
-                view = await c.request("list_feedback", run_id=run_id)
-                history = await c.artifact(run_id, view["artifact"])
-                revision = view["revision"]
-                notes.clear()
-                with notes:
-                    _json(history)
-                save_button.enable()
-            except (RuntimeError, ValueError, OSError, TimeoutError) as error:
-                status.text = str(error)
-
-        async def save() -> None:
-            save_button.disable()
-            try:
-                c = session.client()
-                selected = await c.request("get_run", run_id=run_id)
-                await c.request("save_feedback", {
-                    "artifact_sha256": reference["sha256"],
-                    "contract_sha256": selected["contract_sha256"],
-                    "expected_revision": revision, "analyst": analyst.value,
-                    "environment": environment.value,
-                    "useful": {"unset": None, "yes": True, "no": False}[useful.value],
-                    "requirement_ids": requirements.value, "category": category.value,
-                    "proposal": proposal.value or "", "correction_minutes": minutes.value},
-                    run_id=run_id)
-                await refresh_feedback()
-                status.text = "Feedback saved as a new revision. Original reviews are unchanged."
-            except (RuntimeError, ValueError, OSError, TimeoutError) as error:
-                status.text = str(error)
-                save_button.enable()
-
-        ui.button("Load feedback history", on_click=refresh_feedback)
-        save_button = ui.button("Save feedback revision", on_click=save)
-        save_button.disable()
+    render_feedback(result, run_id, reference["sha256"])
     sql = ["sql"] if result.get("packages") else []
     title = "Export selected review package" if sql else "Export request details"
     with ui.expansion(title).classes("w-full"):
+        status = ui.label("").props("role=status")
         sections = ui.select(["contract", "plan", "requirements", *sql, "sources", "checks",
                               "reviews", "feedback", "accounting"], multiple=True,
                              value=["contract", "requirements", *sql, "checks", "reviews"],
