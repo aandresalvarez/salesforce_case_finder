@@ -9,7 +9,7 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc7-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc8-py3-none-any.whl
 casefinder
 ```
 
@@ -41,6 +41,7 @@ Each tester starts with **USD 500 total** on this computer and **USD 50 per requ
 
 - You can open a different request while the beta checks saved evidence. Reopen the original request to see its findings. If a local check fails to load, select **Retry saved checks**. This reads the saved evidence without calling the model.
 - **Awaiting evidence** means the saved checks cannot yet establish whether a requirement is met. Open **Review findings and evidence** to see which items need attention. Keep the draft under review while a hold is open.
+- If you see **Partial source review**, open **Evidence to verify**. Each item identifies the affected requirements and the next source to check. The draft remains on hold. Reopen it from history to inspect the same version. A new draft needs its own review.
 - If you see **Review incomplete**, you can read the saved SQL. Use **Reload saved versions** to check the local records again. This button does not start a new analysis.
 - If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.

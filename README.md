@@ -125,8 +125,9 @@ cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any
 ```
 
 The private pilot owner supplies the candidate wheel
-`casefinder-2.2.3rc7-py3-none-any.whl` and the companion ZIP for your system.
+`casefinder-2.2.3rc8-py3-none-any.whl` and the companion ZIP for your system.
 Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
+A partial source review keeps the draft visible and lists the evidence still missing for that version.
 [Private pilot setup](CASE360-INSTALL.md)
 
 **Step 3 — connect to the VPN, check the machine, then start it.** Case Finder

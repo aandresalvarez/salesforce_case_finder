@@ -746,6 +746,58 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
                              "These fields are suggestions for the analyst.")
 
 
+def partial_source_review(result: dict) -> dict | None:
+    """Show only the decision bound to the latest, unchanged package."""
+    report = result.get("partial_evidence_review")
+    packages = result.get("packages")
+    if not isinstance(report, dict) or not packages or result.get("quality_status") != "HOLD":
+        return None
+    try:
+        body = {k: v for k, v in report.items() if k != "report_sha256"}
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                         allow_nan=False).encode()
+        ids = {r["id"] for r in result["requirements"]}
+        pending = body["pending_evidence"]
+        if (hashlib.sha256(raw).hexdigest() != report["report_sha256"]
+                or body["schema"] != "case360_partial_evidence_review/1"
+                or body["verdict"] != "HOLD" or body["review_complete"] is not False
+                or not re.fullmatch("[0-9a-f]{64}", body["package_sha256"])
+                or body["package_sha256"] != packages[-1]["package_sha256"]
+                or not isinstance(pending, list) or not pending
+                or any(not isinstance(row["requirement_ids"], list) or not row["requirement_ids"]
+                       or not set(row["requirement_ids"]) <= ids
+                       or not all(isinstance(row[k], str) and row[k].strip()
+                                  for k in ("question", "next_lookup")) for row in pending)
+                or not isinstance(body["findings"], list)
+                or any(row["requirement_id"] not in ids or not isinstance(row["finding"], str)
+                       or not re.fullmatch("[0-9a-f]{64}", row["result_sha256"])
+                       for row in body["findings"])):
+            return None
+        return body
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def render_source_review(report: dict) -> None:
+    pending = report["pending_evidence"]
+    total = len(pending)
+    with ui.column().classes("w-full gap-2 rounded-lg border border-amber-200 bg-amber-50 p-4"):
+        ui.label("Partial source review").classes("cf-h2")
+        ui.label(f"{total} source check{'s' if total != 1 else ''} still open. "
+                 "The SQL draft is saved. Review these gaps before approval.")
+        ui.label("These are technical checks for the analyst. Your study answers are saved.")
+        with ui.expansion("Evidence to verify", value=True).classes("w-full"):
+            for row in pending:
+                ui.label(row["question"]).classes("font-semibold")
+                ui.label("Next check · " + row["next_lookup"])
+                ui.label("Requirements · " + ", ".join(row["requirement_ids"])).classes("text-xs")
+        if report["findings"]:
+            with ui.expansion("Preliminary observations").classes("w-full"):
+                for row in report["findings"]:
+                    ui.label(row["requirement_id"] + " · " + row["finding"])
+                    ui.label("Source SHA256 · " + row["result_sha256"]).classes("text-xs break-all")
+
+
 def _render_original_result(result: dict, run_id: str | None, reference: dict | None) -> None:
     if not result.get("execution_status"):
         ui.label("This request does not have an analysis result yet.")
@@ -758,11 +810,17 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
     else:
         _show_partial(result)
         ui.label("Dry run: " + current_dry_run_status(result)).classes("cf-h2")
-        ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
+        if partial_source_review(result):
+            ui.label("The independent review paused with open evidence checks.").classes("cf-h2")
+        else:
+            ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
         ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
         ui.label("Experimental draft for human review. Compilation is not approval.")
         render_patient_checks(result)
-    if result.get("stop_reason") and not sources and not (
+    source_review = partial_source_review(result)
+    if source_review:
+        render_source_review(source_review)
+    if result.get("stop_reason") and not sources and not source_review and not (
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
     ):
