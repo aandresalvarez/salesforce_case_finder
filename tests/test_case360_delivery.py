@@ -565,12 +565,14 @@ while time.monotonic() < deadline and not os.path.exists(os.path.join(state, "cl
     assert (base / "pythonw.exe").is_file()
     files = {"build.json": b"{}", "launch.py": launcher,
              "python/pythonw.exe": (base / "pythonw.exe").read_bytes()}
-    for sub, pattern in [("", "*.dll"), ("DLLs", "*.dll"), ("DLLs", "*.pyd"),
-                         ("Lib", "*.py"), ("Lib/encodings", "*.py"), ("Lib/ctypes", "*.py"),
-                         ("Lib/collections", "*.py"), ("Lib/importlib", "*.py"),
-                         ("Lib/re", "*.py")]:
-        for path in (base / sub).glob(pattern):
-            files["python/" + path.relative_to(base).as_posix()] = path.read_bytes()
+    # Preserve the interpreter's actual standard library. Modules such as sysconfig
+    # can be a package on one Python version and a single file on another.
+    for pattern in ("*.dll", "DLLs/*.dll", "DLLs/*.pyd", "Lib/**/*.py"):
+        for path in base.glob(pattern):
+            relative = path.relative_to(base)
+            if {"site-packages", "test", "tests", "__pycache__"}.intersection(relative.parts):
+                continue
+            files["python/" + relative.as_posix()] = path.read_bytes()
     installed = []
     for generation in ("a", "b"):
         close.unlink(missing_ok=True)
