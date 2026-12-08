@@ -4,6 +4,8 @@ import hashlib
 import json
 from unittest.mock import AsyncMock
 
+import pytest
+
 from casefinder.case360 import session
 from casefinder.ui import case360_close, case360_history
 
@@ -467,7 +469,26 @@ def test_source_handoff_keeps_pending_evidence_and_never_promises_existing_sql()
         assert not local_checkpoint_message({**proof, key: bad, "code": "RECOVERY_BUDGET_HOLD"})
 
 
-def test_history_can_resume_verified_sources_once_from_a_reopened_request(render, monkeypatch):
+def test_rejected_plan_describes_fresh_work_and_keeps_the_budget_hold():
+    from casefinder.ui.case360_details import local_checkpoint_message, saved_sources_message
+
+    proof = {"verified_checkpoint": True, "mode": "resume_desktop_generation",
+             "reuses_saved_sources": True, "reused_generation": False,
+             "unverified_requirements": 0, "replaces_rejected_plan": True,
+             "can_resume": False, "code": "RECOVERY_BUDGET_HOLD"}
+    messages = ((0, "did not match"), (1, "missed 1 requirement."), (4, "missed 4 requirements."))
+    for count, text in messages:
+        status = local_checkpoint_message({**proof, "omitted_requirements": count})
+        assert text in status and "no SQL draft yet" in status
+        assert "pending charges" in status and "No model request was sent" in status
+    for invalid in (-1, True, "2", None, 10001):
+        assert not saved_sources_message({**proof, "omitted_requirements": invalid})
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_history_can_resume_verified_sources_once_from_a_reopened_request(
+    render, monkeypatch, rejected,
+):
     from nicegui import core
 
     class BeforeDraft(SyntheticClient):
@@ -481,6 +502,7 @@ def test_history_can_resume_verified_sources_once_from_a_reopened_request(render
                     return {"execution_status": "INTERRUPTED"}
                 return {"can_resume": True, "verified_checkpoint": True,
                         "reuses_saved_sources": True, "reused_generation": False,
+                        "replaces_rejected_plan": rejected, "omitted_requirements": 2,
                         "mode": "resume_desktop_generation", "unverified_requirements": 1,
                         "checkpoint_sha256": "c" * 64, "budget": {"remaining_usd": 15}}
             return await super().request(method, params, **kwargs)
@@ -506,6 +528,8 @@ def test_history_can_resume_verified_sources_once_from_a_reopened_request(render
                     await asyncio.sleep(0)
                 assert "1 requirement still needs evidence" in tree.text
                 assert "saved sources and remaining budget" in tree.text
+                assert ("missed 2 requirements" in tree.text) == rejected
+                assert ("new paid draft" in tree.text) == rejected
                 assert "Previously generated SQL" not in tree.text
                 assert not any(m == "resume_run" for m, _, _ in client.calls)
             click("Resume verified checkpoint")

@@ -886,6 +886,16 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         if notice:
             ui.label("Correction on hold").classes("cf-h2")
             ui.label(notice).classes("text-amber-900")
+        elif (result.get("packages") and result["execution_status"] in {"FAILED", "INTERRUPTED"}
+              and result["stop_reason"] == "Error: The request is incompatible or incomplete."):
+            # Older builds used the same error for a cancellation and an
+            # invalid request. Only a separate local check can identify a safe restart.
+            ui.label("Review stopped. Check the saved progress before continuing. "
+                     "The SQL draft is available for inspection.").props("role=status")
+            with ui.expansion("Original stop message"):
+                ui.label(result["stop_reason"])
+        elif result["execution_status"] == "INTERRUPTED" and result.get("packages"):
+            ui.label(saved_stop_reason(str(result["stop_reason"]))).props("role=status")
         else:
             ui.label("Stopped: " + saved_stop_reason(str(result["stop_reason"])))
             _show_missing_requirements(result)

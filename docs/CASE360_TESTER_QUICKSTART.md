@@ -65,6 +65,11 @@ reference shown on screen. Do not start a duplicate request.
 - If sign-in expires, renew your session with the same account. Open the request in **History and clean data**, choose **Check saved checkpoint** and then **Resume verified checkpoint**. The beta checks that the previous attempt stopped before sending any new work. A pending charge still needs its receipt. You can read an existing draft while you wait.
 - If you see **Review incomplete**, you can read the saved SQL. Use **Reload saved versions** to check the local records again. This button does not start a new analysis.
 - If a proposed plan omits a requirement, expand **Missing from the proposed plan**. Compare it with your confirmed scope. Your original answers are saved.
+  Select **Check saved checkpoint**. If the beta confirms that the previous
+  proposal was rejected and offers a new paid draft, check the remaining
+  budget and choose **Resume verified checkpoint** once. The beta reuses your
+  answers and source checks. A proposed plan does not count as a draft.
+  Check the pending evidence and review the replacement SQL before using it.
 - When a saved input does not match, check which outputs are affected. A list can have the same file contents and still belong to a different request. Use **Analyst feedback** to report the affected output and expected rule. Keep the draft on hold until the mismatch is resolved.
 - If you see **Correction on hold**, the beta kept the earlier SQL. Check the requirements and the **Pending** and **Evidence** tabs before relying on the cohort. A missing test result means the change could not be verified.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.

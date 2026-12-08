@@ -218,6 +218,15 @@ def saved_sources_message(proof: dict) -> str:
     if type(pending) is not int or not 0 <= pending <= 10000:
         return ""
     status = "Your plan and sources are saved. There is no SQL draft yet."
+    if proof.get("replaces_rejected_plan") is True:
+        omitted = proof.get("omitted_requirements")
+        if type(omitted) is not int or not 0 <= omitted <= 10000:
+            return ""
+        reason = ("It missed 1 requirement." if omitted == 1
+                  else f"It missed {omitted} requirements." if omitted
+                  else "Its requirement list did not match the confirmed scope.")
+        status = (f"The beta rejected the proposed plan. {reason} There is no SQL draft yet. "
+                  "Your answers and source checks are saved. Continuing requests a new paid draft.")
     if pending:
         count = ("1 requirement still needs" if pending == 1
                  else f"{pending} requirements still need")
