@@ -1335,7 +1335,7 @@ def render(*, run_id: str | None = None) -> None:
                 study_card(
                     progress, local_proof,
                     continue_review if interrupted and progress.get("next") == "review" else None,
-                    receipt=pending_review,
+                    receipt=pending_review, result=result, run_id=c.run_id,
                 )
         if pending_review:
             last = receipt or result["ledger"][-1]

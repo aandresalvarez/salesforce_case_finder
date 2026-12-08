@@ -289,7 +289,7 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
             failed = sum(r["status"] == "failed check" for r in rows)
             unit = "requirement" if len(rows) == 1 else "requirements"
             pending = len(rows) - tested - failed
-            ui.label(f"SQL version {package['version']} · {len(rows)} {unit} · "
+            ui.label(f"Local checks · SQL version {package['version']} · {len(rows)} {unit} · "
                      f"{tested} passed · {failed} failed · {pending} awaiting evidence")
             register = record["cohort_register"]
             if record["study_list"] and register["parameters"] and register["valid"]:
@@ -300,8 +300,8 @@ def render_saved_sql_review(result: dict, run_id: str, reference: dict) -> None:
                     ui.label(f"Required study input is missing from the scope: {name}. "
                              "Patient selection depends on this input.")
             if record["prior_reviews_for_package"] == 0:
-                ui.label("These findings come from local checks. "
-                         "The independent model review is pending.")
+                ui.label("Local checks are separate from the independent review. "
+                         "No complete report is recorded for this version.")
             if discovery := record.get("reviewer_discovery"):
                 ui.label(f"Recovered {discovery['observations']} observations from "
                          f"{discovery['completed_rounds']} rounds of reviewer searches.")

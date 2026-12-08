@@ -34,6 +34,91 @@ def verified_progress(progress: dict) -> bool:
     )
 
 
+REVIEW_PHASES = {
+    "review": "Initial review",
+    "final-review": "Final review",
+    "verification-review": "Verification review",
+}
+
+
+def saved_review_lines(progress: dict, result: dict, run_id: str) -> tuple[list[str], list[str]]:
+    """Return display text only for the exact draft opened by the analyst."""
+    if not verified_progress(progress) or progress.get("stale") or not progress.get("sql_saved"):
+        return [], []
+    saved = progress.get("saved_review")
+    if not isinstance(saved, dict) or not run_id or saved.get("run_id") != run_id:
+        return [], []
+    try:
+        pkg = result["packages"][-1]
+        total = progress["total"]
+        version = saved["version"]
+        rows = saved["rounds"]
+        requirements = result["contract"]["requirements"]
+        labels = {r["id"]: r["statement"] for r in requirements}
+        if (type(version) is not int or version < 1 or version != pkg["version"]
+                or not re.fullmatch(r"[a-f0-9]{64}", saved["package_sha256"])
+                or saved["package_sha256"] != pkg["package_sha256"]
+                or not total or len(labels) != total or len(requirements) != total
+                or not isinstance(rows, list) or len(rows) > len(REVIEW_PHASES)):
+            return [], []
+        lines = []
+        pending = []
+        seen = set()
+        for row in rows:
+            key = row["phase"]
+            done, carried, flagged = row["assessed"], row["carried"], row["flagged"]
+            left = row["remaining"]
+            if (key not in REVIEW_PHASES or key in seen or type(row["consolidated"]) is not bool
+                    or not isinstance(left, list) or len(left) != len(set(left))
+                    or not set(left).issubset(labels)
+                    or any(type(n) is not int or n < 0 for n in (done, carried, flagged))
+                    or not done or done + len(left) != total or max(carried, flagged) > done
+                    or (row["consolidated"] and left) or (carried and not row["consolidated"])):
+                return [], []
+            seen.add(key)
+            line = f"{REVIEW_PHASES[key]} · {done} of {total} assessed"
+            if carried:
+                line += f" · {carried} carried forward"
+            if flagged:
+                line += f" · {flagged} with open findings"
+            if left:
+                line += f" · {len(left)} remaining"
+            elif not row["consolidated"]:
+                line += " · combined report pending"
+            lines.append(line)
+            pending.extend(f"{REVIEW_PHASES[key]} · {i} — {labels[i]}" for i in left)
+        if not lines:
+            lines.append(f"No assessments saved for this version · {total} remaining")
+        return [f"Independent review · SQL version {version}", *lines], pending
+    except (KeyError, IndexError, TypeError, AttributeError):
+        # Older or incomplete review metadata must never block the SQL tab.
+        return [], []
+
+
+def render_review_lines(lines: list[str], pending: list[str]) -> None:
+    ui.label(lines[0]).classes("text-weight-medium")
+    for line in lines[1:]:
+        ui.label(line)
+    if pending:
+        with ui.expansion("Requirements still to review").classes("w-full"):
+            for line in pending:
+                ui.label(line).classes("whitespace-pre-wrap break-words")
+    ui.label("An assessment can identify a gap. These counts do not approve the SQL.").classes(
+        "c360-detail-note"
+    )
+
+
+def history_review(progress: dict, result: dict, run_id: str, *, receipt=False) -> None:
+    lines, pending = saved_review_lines(progress, result, run_id)
+    if not lines:
+        return
+    with ui.column().classes("c360-card w-full gap-2"):
+        render_review_lines(lines, pending)
+        pause = "UNKNOWN_CHARGE" if receipt else progress.get("pause")
+        if pause in PAUSE_REASONS:
+            ui.label("Paused — " + PAUSE_REASONS[pause]).props("role=status")
+
+
 def review_available(progress: dict, proof: dict) -> bool:
     """Display permission only. The bridge verifies the checkpoint again on click."""
     if not verified_progress(progress) or progress.get("next") != "review":
@@ -57,10 +142,12 @@ def review_available(progress: dict, proof: dict) -> bool:
     )
 
 
-def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> None:
+def study_card(progress: dict, proof: dict, resume=None, *, receipt=False,
+               result=None, run_id="") -> None:
     if not verified_progress(progress):
         return
     done, total = progress["completed"], progress["total"]
+    lines, pending = saved_review_lines(progress, result or {}, run_id)
     fraction = done / total if total else 0
     available = resume is not None and not receipt and review_available(progress, proof)
     pause = "UNKNOWN_CHARGE" if receipt else progress.get("pause")
@@ -70,7 +157,9 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> No
         ui.label("SQL review" if progress.get("sql_saved") else "Study progress").classes(
             "c360-card-title"
         )
-        if total:
+        if lines:
+            render_review_lines(lines, pending)
+        elif total:
             with ui.row().classes("w-full items-center justify-between"):
                 ui.label(f"{done} / {total} completed").classes("text-weight-medium")
                 ui.label(f"{fraction:.0%}").classes("text-primary")
@@ -81,7 +170,7 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> No
             ui.label("SQL draft saved").classes("text-weight-medium")
         if progress.get("evidence"):
             ui.label(f"Evidence preserved · {progress['evidence']} records")
-        if total:
+        if total and not lines:
             ui.label(f"{progress['pending']} requirements remaining")
         if available:
             message = "Ready to continue. Your previous work has been saved."
@@ -89,7 +178,7 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> No
             message = "Study inputs changed. The affected checks need a new review."
         elif pause in PAUSE_REASONS:
             message = "Paused — " + PAUSE_REASONS[pause]
-        elif progress.get("next") == "inspect":
+        elif progress.get("next") == "inspect" and not lines:
             message = "Review recorded. Check the findings before using this SQL."
         else:
             message = "Your previous work has been saved."
@@ -103,7 +192,8 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> No
                 ui.link("View SQL", "/case360/review")
         with ui.expansion("View details").classes("w-full"):
             ui.label(f"Study record v{progress['version']} · {progress['source_count']} sources")
-            ui.label(f"{progress['receipts']} cost records · {progress['blocked']} checks paused")
+            ui.label(f"{progress['receipts']} cost records" if lines else
+                     f"{progress['receipts']} cost records · {progress['blocked']} checks paused")
             if progress.get("stale"):
                 ui.label(f"{progress['stale']} checks depend on changed inputs.")
             price = proof.get("next_reservation_usd")

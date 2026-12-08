@@ -10,6 +10,7 @@ from nicegui import ui
 
 from ..case360 import session
 from .case360_details import (
+    history_review,
     local_checkpoint_message,
     render_json,
     review_receipt_message,
@@ -213,9 +214,16 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 raise ValueError("Select one saved request to open it.")
             run_id = selection.value[0]
             c = session.client()
-            view = await c.request("get_run", run_id=run_id)
-            result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
+            # Another selection or navigation deletes this entire slot.
             with panel:
+                selected = ui.column().classes("w-full")
+            view = await c.request("get_run", run_id=run_id)
+            if selected.is_deleted:
+                return
+            result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
+            if selected.is_deleted:
+                return
+            with selected:
                 automatic = saved_repair_candidate(result or {}, view) and (
                     "saved_patient_repair" in getattr(c, "capabilities", ())
                 )
@@ -224,6 +232,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                 first = ui.column().classes("w-full") if automatic else None
                 if not view.get("sql_revisions_artifact"):
                     ui.label(f"Execution: {view['execution_status']}")
+                    history_review(view.get("study_progress") or {}, result or {}, run_id,
+                                   receipt=bool(view.get("pending_review_receipt")))
                 latest_review = next((item for item in reversed(view.get("progress", []))
                                       if item.get("kind") == "review_progress"), None)
                 if latest_review:

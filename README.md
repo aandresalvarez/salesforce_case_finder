@@ -50,6 +50,10 @@ drafting. Open evidence checks remain visible for review.
 
 Open a request in **History and clean data** to inspect its saved SQL while a
 review is pending. A rejected correction leaves the existing SQL in place.
+**Independent review** separates the initial report from a later review of
+the same SQL. Expand **Requirements still to review** to see what remains.
+**Local checks** use saved evidence. A completed assessment can still identify
+a defect. An unconfirmed charge keeps its reservation until it is reconciled.
 When checks are unavailable the beta labels the draft for review and lets you
 reload the saved versions without requesting a new draft.
 You can switch requests while a local check is running. Reopen the original
@@ -130,7 +134,7 @@ cd ~/Downloads && uv tool install --python 3.13 "./casefinder-2.2.2-py3-none-any
 ```
 
 The private pilot owner supplies the candidate wheel
-`casefinder-2.2.3rc9-py3-none-any.whl` and the companion ZIP for your system.
+`casefinder-2.2.3rc10-py3-none-any.whl` and the companion ZIP for your system.
 Install the supplied wheel before choosing the ZIP in Settings, including on an existing installation. Use your own terminal gcloud account for BigQuery and the models.
 A partial source review keeps the draft visible and lists the evidence still missing for that version.
 [Private pilot setup](CASE360-INSTALL.md)
