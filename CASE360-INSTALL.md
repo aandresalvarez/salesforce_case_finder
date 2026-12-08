@@ -1,23 +1,25 @@
 # Optional Case 360 Beta
 
 Case Finder still ships as a universal Python wheel for Mac and Windows. Its
-ordinary release updater is unchanged. In version 2.2.2, **Case 360 Beta**
+ordinary release updater is unchanged. In this pilot, **Case 360 Beta**
 opens the installed beta directly from the sidebar beside Search, Lists and SQL. On macOS, clicking the sidebar entry again brings the existing beta window
 to the front and keeps its current session. Installing this wheel does not authorize model calls or replace
 Case Finder's configuration.
 
-The pilot owner supplies a Case Finder wheel and the private ZIP for your
-computer. Save your work and quit Case Finder and the beta window. Install the
+Use the private ZIP for Apple Silicon or Windows x64 and the supplied wheel.
+Compare both SHA-256 values with the pilot owner's list before installing.
+Keep the ZIP intact. If your system blocks it, stop and report the message.
+Keep macOS and Windows security protections on. Save your work and quit Case Finder and the beta window. Install the
 wheel first, including when updating an existing installation. In Terminal or
 PowerShell, open the folder containing the wheel and run these commands.
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc15-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc16-py3-none-any.whl
 casefinder --version
 ```
 
-Verify the displayed version is `2.2.3rc15`, then run `casefinder`. Under
+Verify the displayed version is `2.2.3rc16`, then run `casefinder`. Under
 **Settings → Manage beta installation**, select **Install from private ZIP**
 or **Update from private ZIP** and choose the ZIP as received. Open **Case
 360 Beta** in the sidebar.
@@ -57,3 +59,17 @@ notes share the same parser and workflow on both platforms.
 The public Case Finder update provides the beta entry. Private documentation
 and companion tools are supplied separately through the pilot owner. The existing Windows public updater continues to ask
 users to close the running app before replacing its wheel environment.
+
+
+## Review and recover
+
+Treat every SQL draft as unapproved. A dry run only checks compilation. Review
+the patient rules, joins, fields and dates. A HOLD or a missing source means
+that further work is needed. Keep your original input list available.
+
+Open **History and clean data**, choose your request and select **Open selected
+request**. Check the SQL version and any pending checks. Use **Check saved
+checkpoint** if offered. If the cost of an earlier call is uncertain, stop and
+report the request ID. Choose **Resume verified checkpoint** only when ready to
+authorize the remaining work. Do not send patient details or credentials in
+feedback.

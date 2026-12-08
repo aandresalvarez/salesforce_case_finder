@@ -1,18 +1,18 @@
 # Case 360 Beta • Private pilot
 
-Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner gives you the Case Finder wheel and the private ZIP for your computer. Keep the ZIP intact.
+Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner gives you the Case Finder wheel and the private ZIP for your computer. Compare the SHA-256 of both files with the pilot owner’s list before installing. Keep the ZIP intact. If the operating system blocks the app, stop and report the message.
 
 ## Install or update
 
 1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc15-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc16-py3-none-any.whl
 casefinder --version
 casefinder
 ```
 
-2. Check that the version is `2.2.3rc15`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
+2. Check that the version is `2.2.3rc16`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
 3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
 
 ## Connect your own account
@@ -104,7 +104,7 @@ A draft without this warning still needs your review.
 
 Saving keeps a local record for the reviewer. It leaves SQL and the review decision unchanged and makes no model call. For a review package, open the original analysis and choose **feedback** in **Include in export**. Select **sql** as well to include the exact queries linked to this report, even earlier versions. Check the contents before you share the package. The link index is in `corrections/index.json`.
 
-Older installations such as RC21 support general notes only. Mention the version in the note and check the exported SQL separately. Those installations export the latest author draft.
+Older installations may support general notes only. Mention the version in the note and check the exported SQL separately. Those installations export the latest author draft.
 
 ## Resume after an interruption
 
