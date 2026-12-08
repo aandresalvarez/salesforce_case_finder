@@ -77,17 +77,19 @@ class IntakeSession:
         self.state: dict = {}
         self.lock = asyncio.Lock()
 
-    async def load(self, run_id: str) -> dict:
+    async def load(self, run_id: str, *, select: bool = False) -> dict:
+        """A late page restore must not undo a newer selection made in History."""
         self.run_id = run_id
         result = await self.client.request("intake_get", run_id=run_id)
         self.state = await self.client.artifact(run_id, result["artifact"])
-        self.remember(run_id)
+        if select:
+            self.remember(run_id)
         return self.state
 
     async def ensure(self, text: str) -> None:
         if not self.run_id:
             result = await self.client.request("intake_create", {"text": text})
-            await self.load(result["run_id"])
+            await self.load(result["run_id"], select=True)
 
     def answerable(self) -> dict[str, dict]:
         return {
@@ -190,5 +192,5 @@ class IntakeSession:
                 },
                 run_id=self.run_id,
             )
-            await self.load(result["run_id"])
+            await self.load(result["run_id"], select=True)
             return result
