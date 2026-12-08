@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import requests
 
-from . import preferences
+from . import preferences, terminal
 
 # Set by the release owner only after the location is approved. No URL overrides,
 # service credentials or clinical content belong in this wheel.
@@ -74,16 +74,20 @@ def verify_archive(path: Path, pin: Pin) -> None:
 def _token() -> str:
     # This is the tester's own CLI. It exists before the optional runtime is installed.
     home = Path.home()
-    candidates = ([home / "AppData/Local/Google/Cloud SDK/google-cloud-sdk/bin",
-                   Path(os.environ.get("PROGRAMFILES", "C:/Program Files"))
-                   / "Google/Cloud SDK/google-cloud-sdk/bin"] if os.name == "nt"
-                  else [home / "google-cloud-sdk/bin", Path("/opt/homebrew/bin"),
-                        Path("/usr/local/bin")])
-    path = os.pathsep.join([os.environ.get("PATH", ""), *map(str, candidates)])
+    candidates = [home / "google-cloud-sdk/bin"]
+    if os.name == "nt":
+        candidates.extend(Path(value) / "Google/Cloud SDK/google-cloud-sdk/bin"
+                          for name in ("LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)")
+                          if (value := os.environ.get(name)))
+    else:
+        candidates.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
+    # Do not let a file in a request folder impersonate the tester's CLI.
+    dirs = [d for d in os.get_exec_path() if os.path.isabs(d)]
+    path = os.pathsep.join([*dirs, *map(str, candidates)])
     cli = shutil.which("gcloud.cmd" if os.name == "nt" else "gcloud", path=path)
-    if not cli:
+    if not cli or not os.path.isabs(cli):
         raise DeliveryError("Install Google Cloud CLI and sign in with your work account.")
-    env = {**os.environ, "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
+    env = {**terminal._HOST, "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
            "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
            "CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK": "true",
            "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true"}
@@ -155,7 +159,12 @@ def obtain(pin: Pin, report: Progress) -> Path:
         part.unlink()
     if not part.exists() or part.stat().st_size < pin.size:
         report("Checking access to the private download…")
-        _download(pin, part, report)
+        try:
+            _download(pin, part, report)
+        except DeliveryError:
+            if part.is_file() and part.stat().st_size >= pin.size:
+                part.unlink()
+            raise
     report("Verifying the private package…")
     try:
         verify_archive(part, pin)

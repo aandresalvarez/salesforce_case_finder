@@ -60,6 +60,48 @@ def _payload_path(root: Path, pin: Pin) -> Path:
     return root / "releases" / pin.release
 
 
+def _retire_context(root: Path, release: str, kept: set[Path]) -> None:
+    """Keep unique data and all legacy runs. Compact only proven duplicates."""
+    folder = root / "installations" / release
+    context = folder / "context.json"
+    resources = folder / "resources"
+    if folder.resolve() != folder or not context.is_file() or context.resolve() != context:
+        return
+    prior = _read(context)
+    if (prior.get("runs_root") != str(root / "runs") or
+            prior.get("resource_root") != str(resources) or
+            any(p.name not in ("context.json", "resources") for p in folder.iterdir())):
+        return
+    if resources.exists():
+        if resources.resolve() != resources or not resources.is_dir():
+            return
+        # A snapshot, historical index or receipt absent from both retained versions is unique.
+        others = [root / "installations" / package.read_manifest(p)["release_id"] / "resources"
+                  for p in kept]
+        for source in platforms.payload_files(resources):
+            if source.resolve() != source or not source.is_file():
+                return
+            copies = [other / source.relative_to(resources) for other in others]
+            if not any(copy.resolve() == copy and copy.is_file() and
+                       copy.stat().st_size == source.stat().st_size and
+                       delivery._digest(copy) == delivery._digest(source) for copy in copies):
+                return
+    # Keep the small historical configuration so receipts and settings are never discarded.
+    archive = root / "saved-contexts"
+    if archive.resolve() != archive:
+        return
+    archive.mkdir(mode=0o700, exist_ok=True)
+    dest = archive / (delivery._digest(context) + ".json")
+    if not dest.exists():
+        preferences.atomic_json(dest, prior)
+    if dest.resolve() != dest or _read(dest) != prior:
+        return
+    if resources.exists():
+        shutil.rmtree(resources)
+    context.unlink()
+    folder.rmdir()
+
+
 def _prune(root: Path, keep: set[Path]) -> None:
     """Only remove verified, installer-owned executable trees. Stores live outside these."""
     folder = root / ("r" if os.name == "nt" else "releases")
@@ -81,11 +123,33 @@ def _prune(root: Path, keep: set[Path]) -> None:
                 if running(candidate):
                     continue
             shutil.rmtree(candidate)
+            _retire_context(root, m["release_id"], keep)
         except (OSError, ValueError, KeyError, TypeError):
             continue  # Leave anything unrecognized, changed, or busy for the owner.
 
 
 def _prepare(target: Path, context_file: Path) -> None:
+    # Even an existing installation may need to refresh an older serving receipt.
+    # Restore its previous binding if local provisioning or policy verification fails.
+    prior = _read(context_file)
+    receipt = context_file.parent / "resources/vertex_serving_route_verification.json"
+    if receipt.resolve() != receipt:
+        raise DeliveryError("Cannot verify the model record location.")
+    previous = delivery._digest(receipt) if receipt.is_file() else None
+    try:
+        _provision(target, context_file)
+    except BaseException:
+        if previous:
+            saved = receipt.with_name(previous + ".previous-route")
+            if (saved.resolve() == saved and saved.is_file()
+                    and delivery._digest(saved) == previous):
+                os.replace(saved, receipt)
+        if _read(context_file) != prior:
+            preferences.atomic_json(context_file, prior)
+        raise
+
+
+def _provision(target: Path, context_file: Path) -> None:
     """Support upgrading a personal pre-pilot profile without inheriting its model receipt."""
     if not (target / "pilot-resources/bootstrap.json").is_file():
         return
@@ -114,9 +178,20 @@ def _prepare(target: Path, context_file: Path) -> None:
             raise DeliveryError("Cannot migrate an unverified account or project.")
         # A copy was carried from an earlier release. Preserve it in the new installation too.
         archived = resources / (delivery._digest(installed) + ".previous-route")
-        if archived.exists() and delivery._digest(archived) != delivery._digest(installed):
+        if archived.is_symlink() or (archived.exists() and
+                                     delivery._digest(archived) != delivery._digest(installed)):
             raise DeliveryError("A previous model receipt needs review.")
-        os.replace(installed, archived)
+        if not archived.exists():
+            shutil.copy2(installed, archived)
+        if delivery._digest(archived) != delivery._digest(installed):
+            raise DeliveryError("The archived permission record could not be verified.")
+        import tempfile
+
+        with tempfile.TemporaryDirectory(dir=resources) as tmp:
+            staged = Path(tmp) / name
+            shutil.copy2(supplied, staged)
+            staged.chmod(0o600)
+            os.replace(staged, installed)
     onboarding.provision(target, context_file)
     context = _read(context_file)
     binding = context["authorization_policy"]
@@ -138,7 +213,7 @@ def _prepare(target: Path, context_file: Path) -> None:
 
 
 def _commit(root: Path, old: dict | None, target: Path, pin: Pin,
-            report: Progress, launch: bool) -> str:
+            report: Progress) -> str:
     manifest = package.verify(target, pin.manifest)
     if manifest["release_id"] != pin.release or manifest.get("platform") != platforms.target():
         raise DeliveryError("Choose the package for this computer.")
@@ -147,14 +222,12 @@ def _commit(root: Path, old: dict | None, target: Path, pin: Pin,
     marker = root / "pending-delivery.json"
     active = {"root": str(target), "manifest_sha256": pin.manifest}
     preferences.atomic_json(marker, {"previous": old, "next": active})
-    result = "installed"
     try:
         preferences.atomic_json(root / "active-release.json", active)
-        if launch:
-            report("Opening Case 360 Beta…")
-            result = delivery.open_beta(confirm=True)
-            if result != "opened":
-                raise DeliveryError("Close the previous beta and retry the update.")
+        report("Opening Case 360 Beta…")
+        result = delivery.open_beta(confirm=True)
+        if result != "opened":
+            raise DeliveryError("Close the previous beta and retry the update.")
         if old and old != active:
             preferences.atomic_json(root / "recovery-release.json", old)
         marker.unlink()
@@ -163,9 +236,9 @@ def _commit(root: Path, old: dict | None, target: Path, pin: Pin,
         raise
     keep = {target}
     recovery = root / "recovery-release.json"
-    if recovery.is_file():
-        keep.add(Path(_read(recovery)["root"]))
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, KeyError, TypeError, ValueError):
+        if recovery.is_file():
+            keep.add(Path(_read(recovery)["root"]))
         _prune(root, keep)
     return result
 
@@ -184,6 +257,7 @@ def _ensure(root: Path, report: Progress, archive: Path | None) -> str:
                 raise DeliveryError("Close Case 360 Beta before installing a recovery package.")
             return focused
         if not archive and old["manifest_sha256"] == pin.manifest:
+            report("Checking the installed beta…")
             # No authentication, remote lookup or download on a normal launch.
             if (root / "installations" / pin.release / "context.json").is_file():
                 ctx = root / "installations" / pin.release / "context.json"
@@ -195,6 +269,7 @@ def _ensure(root: Path, report: Progress, archive: Path | None) -> str:
                     _prepare(current, ctx)
             return delivery.open_beta() or "starting"
         if not archive and not channel.STORE:
+            report("Automatic updates are pending. Opening your installed beta…")
             return delivery.open_beta() or "starting"
     target = _payload_path(root, pin)
     cached = None
@@ -206,8 +281,10 @@ def _ensure(root: Path, report: Progress, archive: Path | None) -> str:
         target = delivery.install_archive(archive, pin=pin, activate=False)
     else:
         report("Verifying the installed components…")
-    result = _commit(root, old, target, pin, report, launch=cached is not None or archive is None)
-    if cached:
+    result = _commit(root, old, target, pin, report)
+    if not cached:
+        cached = root / "downloads" / (pin.archive + ".part")
+    if cached.is_file() and cached.resolve() == cached:
         with contextlib.suppress(OSError):
             cached.unlink()
     return result
@@ -221,3 +298,12 @@ def start(report: Progress) -> str:
 def recover(archive: Path) -> None:
     with _exclusive() as root:
         _ensure(root, lambda _message: None, archive)
+
+
+def open_retained() -> str:
+    """An outage or denied upgrade must not strand someone with a working beta."""
+    with _exclusive() as root:
+        _restore(root)
+        if delivery.selected(verify_payload=False) is None:
+            raise DeliveryError("There is no previous installation.")
+        return delivery.open_beta() or "starting"

@@ -71,9 +71,9 @@ opens the same localhost UI in the default browser. Mac keeps its native window.
 Windows images use installed Windows OCR language packs; documents and meeting
 notes share the same parser and workflow on both platforms.
 
-The public Case Finder update provides the beta entry. Private documentation
-and companion tools are supplied separately through the pilot owner. The existing Windows public updater continues to ask
-users to close the running app before replacing its wheel environment.
+After release the approved private package arrives through the sidebar.
+If an update fails, select **Open installed beta** to use your earlier copy.
+Close the beta before retrying an upgrade.
 
 
 ## Review and recover

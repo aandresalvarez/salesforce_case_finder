@@ -21,7 +21,7 @@ def render_launch() -> None:
     settings.set_visibility(False)
     attempted = False
 
-    async def launch() -> None:
+    async def launch(*, retained: bool = False) -> None:
         nonlocal attempted
         # Reconnecting this page must not launch another companion window.
         if attempted:
@@ -37,7 +37,8 @@ def render_launch() -> None:
             loop.call_soon_threadsafe(update, text)
 
         try:
-            result = await asyncio.to_thread(managed.start, report)
+            result = (await asyncio.to_thread(managed.open_retained) if retained
+                      else await asyncio.to_thread(managed.start, report))
             if result:
                 status.text = {
                     "opened": "Case 360 Beta is opening in a separate window.",
@@ -53,18 +54,35 @@ def render_launch() -> None:
                 zipfile.BadZipFile, tarfile.TarError):
             status.text = ("Could not verify or open the beta. Your saved work is preserved. "
                            "Retry or use Settings for recovery.")
-        async def retry() -> None:
+
+        async def retry(*, previous: bool = False) -> None:
             nonlocal attempted
+            if retry_button.is_deleted:
+                return
             retry_button.delete()
+            if previous_button:
+                previous_button.delete()
             settings.set_visibility(False)
             attempted = False
-            await launch()
+            await launch(retained=previous)
 
+        async def previous_version() -> None:
+            await retry(previous=True)
+
+        previous_button = None
         with status.parent_slot:
             retry_button = primary("Retry", retry)
+            try:
+                if not retained and delivery.selected(verify_payload=False):
+                    previous_button = ui.button("Open installed beta", on_click=previous_version)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         settings.set_visibility(True)
 
-    ui.context.client.on_connect(launch)
+    async def connect() -> None:
+        await launch()
+
+    ui.context.client.on_connect(connect)
 
 
 def render_install() -> None:
@@ -100,7 +118,7 @@ def render_install() -> None:
             status.text = "Checking and installing the beta. This can take a few minutes…"
             await asyncio.to_thread(managed.recover, Path(files[0]))
             refresh()
-            status.text = "Beta installed. Use Case 360 Beta in the menu to open it."
+            status.text = "The verified beta is installed and opening."
         except channel.DeliveryError as error:
             status.text = str(error)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError,
