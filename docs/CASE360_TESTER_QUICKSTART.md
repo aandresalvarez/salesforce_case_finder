@@ -9,7 +9,7 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc8-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc9-py3-none-any.whl
 casefinder
 ```
 
@@ -47,3 +47,12 @@ Each tester starts with **USD 500 total** on this computer and **USD 50 per requ
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
 - Select **Compare SQL** on a saved revision or a later author draft. Check the cohort and each added, removed or changed output. Changing the study list can change the cohort even when the SQL is identical.
 - Use **Analyst feedback** on the request to record what needs to change. Include the affected requirement and the expected behavior. Keep patient identifiers out of feedback.
+
+## Resume after an interruption
+
+In **History and clean data**, select the request, click **Open selected request**
+and choose **Check saved checkpoint**. This check is local. If the app says your
+plan and sources are saved, the first SQL has yet to be written. Check the budget
+and choose **Resume verified checkpoint** once. The draft can have open source
+checks. Keep it on hold until you have reviewed them. If access is off or a charge
+is uncertain, keep the saved request and check its status before continuing.

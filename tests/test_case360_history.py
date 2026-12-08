@@ -448,3 +448,71 @@ def test_history_reads_saved_code_sources_once_and_never_borrows_another_runs_la
             "run-synthetic", "run-other",
         ]
     asyncio.run(check())
+
+
+def test_source_handoff_keeps_pending_evidence_and_never_promises_existing_sql():
+    from casefinder.ui.case360_details import local_checkpoint_message
+
+    proof = {"verified_checkpoint": True, "mode": "resume_desktop_generation",
+             "reuses_saved_sources": True, "reused_generation": False,
+             "unverified_requirements": 3, "can_resume": False, "code": "CHECKPOINT_READ_ONLY"}
+    text = local_checkpoint_message(proof)
+    assert "3 requirements still need evidence" in text
+    assert "no SQL draft yet" in text and "Model access is off" in text
+    hold = local_checkpoint_message({**proof, "code": "RECOVERY_BUDGET_HOLD"})
+    assert "pending charges" in hold and "No model request was sent" in hold
+    assert "hold for review" in hold
+    for key, bad in (("unverified_requirements", -1), ("unverified_requirements", True),
+                     ("verified_checkpoint", False), ("reused_generation", True)):
+        assert not local_checkpoint_message({**proof, key: bad, "code": "RECOVERY_BUDGET_HOLD"})
+
+
+def test_history_can_resume_verified_sources_once_from_a_reopened_request(render, monkeypatch):
+    from nicegui import core
+
+    class BeforeDraft(SyntheticClient):
+        async def request(self, method, params=None, **kwargs):
+            if method == "get_run":
+                return {**self.rows[0], "execution_status": "FAILED"}
+            if method in {"prepare_resume", "resume_run"}:
+                self.calls.append((method, params, kwargs))
+                await asyncio.sleep(0)
+                if method == "resume_run":
+                    return {"execution_status": "INTERRUPTED"}
+                return {"can_resume": True, "verified_checkpoint": True,
+                        "reuses_saved_sources": True, "reused_generation": False,
+                        "mode": "resume_desktop_generation", "unverified_requirements": 1,
+                        "checkpoint_sha256": "c" * 64, "budget": {"remaining_usd": 15}}
+            return await super().request(method, params, **kwargs)
+
+    client = BeforeDraft()
+    monkeypatch.setattr(session, "client", lambda: client)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            def click(label):
+                tree.press(next(b for b in tree.buttons() if b.text == label and not b.is_deleted))
+
+            click("Refresh history")
+            await asyncio.sleep(0)
+            tree.of_type("Select")[0].value = ["run-synthetic"]
+            for _ in range(2):
+                click("Open selected request")
+                await asyncio.sleep(0)
+                click("Check saved checkpoint")
+                for _ in range(4):
+                    await asyncio.sleep(0)
+                assert "1 requirement still needs evidence" in tree.text
+                assert "saved sources and remaining budget" in tree.text
+                assert "Previously generated SQL" not in tree.text
+                assert not any(m == "resume_run" for m, _, _ in client.calls)
+            click("Resume verified checkpoint")
+            click("Resume verified checkpoint")
+            for _ in range(6):
+                await asyncio.sleep(0)
+        attempts = [row for row in client.calls if row[0] == "resume_run"]
+        assert attempts == [("resume_run", {"checkpoint_sha256": "c" * 64},
+                             {"run_id": "run-synthetic", "request_id": "resume-" + "c" * 64})]
+    asyncio.run(check())

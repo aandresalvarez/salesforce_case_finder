@@ -115,6 +115,24 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False) -> No
             ui.label("A completed check can still report an issue. SQL is not executed here.")
 
 
+def saved_sources_message(proof: dict) -> str:
+    """Describe a verified stop before the first SQL, without implying approval."""
+    if not (proof.get("verified_checkpoint") is True
+            and proof.get("mode") == "resume_desktop_generation"
+            and proof.get("reuses_saved_sources") is True
+            and proof.get("reused_generation") is False):
+        return ""
+    pending = proof.get("unverified_requirements")
+    if type(pending) is not int or not 0 <= pending <= 10000:
+        return ""
+    status = "Your plan and sources are saved. There is no SQL draft yet."
+    if pending:
+        count = ("1 requirement still needs" if pending == 1
+                 else f"{pending} requirements still need")
+        status += f" {count} evidence. The draft will stay on hold for review."
+    return status
+
+
 def local_checkpoint_message(proof: dict) -> str:
     """A local verification is never a promise to resume paid work."""
     if proof.get("can_resume") is not False or proof.get("verified_checkpoint") is not True:
@@ -153,9 +171,15 @@ def local_checkpoint_message(proof: dict) -> str:
             f"${balance:.2f} left. That check was never sent or charged. "
             "The saved SQL is available for review."
         )
+    sources = saved_sources_message(proof)
+    if sources and proof.get("code") == "RECOVERY_BUDGET_HOLD":
+        return (f"{sources} Check the remaining budget and pending charges before continuing. "
+                "No model request was sent.")
     if proof.get("code") != "CHECKPOINT_READ_ONLY":
         return ""
-    if proof.get("mode") == "resume_confirmed_planning":
+    if sources:
+        state = sources
+    elif proof.get("mode") == "resume_confirmed_planning":
         state = ("Output plan verified. Source checks come next. No SQL draft yet."
                  if proof.get("reuses_confirmed_plan") is True
                  else "Scope verified. Planning is still pending. No SQL draft yet.")
