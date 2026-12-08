@@ -56,7 +56,8 @@ def local_review(monkeypatch, render):
     monkeypatch.setattr(screen.ui, "timer", schedule)
     tree = render(screen.render_saved_sql_review, result, "run-local", reference)
     return SimpleNamespace(tree=tree, state=state, load=callbacks.pop(), calls=calls,
-                           started=started, resume=resume, record=record, package=result["packages"][0])
+                           started=started, resume=resume, record=record,
+                           package=result["packages"][0])
 
 
 def test_left_before_first_check_skips_local_read(local_review):
@@ -280,7 +281,8 @@ def test_leave_versions_stops_the_next_read_or_decision(render, monkeypatch, wai
 def test_reopened_scope_error_shows_saved_requirements_once_without_echoing_model_ids(render):
     result = {
         "execution_status": "FAILED", "quality_status": "HOLD", "real_provider_calls": 0,
-        "stop_reason": "Error: Plan contract invalid: UNKNOWN_OR_DUPLICATE_REQUIREMENT:private-name;"
+        "stop_reason": "Error: Plan contract invalid: "
+                       "UNKNOWN_OR_DUPLICATE_REQUIREMENT:private-name;"
                        "REQUIREMENT_OMITTED:REQ2;REQUIREMENT_OMITTED:REQ2;"
                        "DOMAIN_UNKNOWN_REQUIREMENT:private-name;REQUIREMENT_OMITTED:untrusted",
         "contract": {"requirements": [
@@ -306,7 +308,8 @@ def test_a_conflicting_declaration_cannot_look_like_a_verified_list(local_review
         "INPUT_DECLARATION_MISMATCH:case360_study_rows",
         "INPUT_DECLARATION_MISMATCH:case360_study_rows",
     ]}
-    r.record.update(study_list={"source_id": "file"}, cohort_register=bad if affected == "cohort" else ok,
+    r.record.update(study_list={"source_id": "file"},
+                    cohort_register=bad if affected == "cohort" else ok,
                     outputs=[{"id": "summary", "register": bad if affected == "delivery" else ok,
                               "all_null_fields": [], "referenced_columns_checked": 0,
                               "saved_dry_run": "not recorded as sent"}])

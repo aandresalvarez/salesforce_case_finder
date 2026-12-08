@@ -279,8 +279,10 @@ def _input_status(record: dict, package: dict) -> tuple[list[str], bool]:
     linked = False
     for label, register in registers:
         if register.get("valid") is False or register.get("errors"):
-            missing = {e.partition(":")[2] for e in register.get("errors", [])
-                       if re.fullmatch(r"EXTERNAL_INPUT_NOT_IN_CONTRACT:[A-Za-z_][A-Za-z0-9_]{0,127}", e)}
+            missing = {
+                e.partition(":")[2] for e in register.get("errors", [])
+                if re.fullmatch(r"EXTERNAL_INPUT_NOT_IN_CONTRACT:[A-Za-z_][A-Za-z0-9_]{0,127}", e)
+            }
             if missing:
                 label += " · Missing input " + ", ".join(sorted(missing))
             affected.append(label)
