@@ -10,6 +10,7 @@ from nicegui import ui
 
 from ..case360 import session
 from .case360_details import (
+    CREDENTIAL_RETRY_MESSAGE,
     history_review,
     local_checkpoint_message,
     render_json,
@@ -382,6 +383,8 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ui.label('Recovery blocked: saved evidence does not establish a '
                              'safe checkpoint. Prior charges remain recorded.')
                     return
+                if proof.get("resume_request_id"):
+                    ui.label(CREDENTIAL_RETRY_MESSAGE)
                 ui.label(checkpoint_message(proof))
                 ui.code(json.dumps(proof["budget"], indent=2), language="json")
                 async def start_once() -> None:
@@ -406,7 +409,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         try:
             c = session.client()
             view = await c.request("resume_run", {"checkpoint_sha256": proof["checkpoint_sha256"]},
-                                   run_id=run_id, request_id="resume-" + proof["checkpoint_sha256"])
+                                   run_id=run_id, request_id=session.resume_request_id(proof))
             if still_open(selected, run_id):
                 await display(c, run_id, view, selected)
         except ERRORS as error:

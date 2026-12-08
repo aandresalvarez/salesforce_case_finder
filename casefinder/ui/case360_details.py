@@ -223,6 +223,12 @@ def saved_sources_message(proof: dict) -> str:
     return status
 
 
+CREDENTIAL_RETRY_MESSAGE = (
+    "Sign-in stopped the previous attempt before a new model request was sent. "
+    "After signing in, continue from the saved step."
+)
+
+
 def local_checkpoint_message(proof: dict) -> str:
     """A local verification is never a promise to resume paid work."""
     if proof.get("can_resume") is not False or proof.get("verified_checkpoint") is not True:

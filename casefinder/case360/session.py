@@ -1,10 +1,23 @@
 """One controller per desktop process, shared by all views."""
 
+import re
+
 from .client import Client
 from .runtime import discover
 
 _client: Client | None = None
 _closing = False
+
+
+def resume_request_id(proof: dict) -> str:
+    """Use the same id for double clicks, including after a verified credential stop."""
+    if "resume_request_id" not in proof:
+        return "resume-" + proof["checkpoint_sha256"]
+    key = proof["resume_request_id"]
+    if (proof.get("can_resume") is not True or not isinstance(key, str)
+            or not re.fullmatch(r"resume-retry-[0-9a-f]{64}", key)):
+        raise ValueError("The saved retry could not be verified. Check this request again.")
+    return key
 
 
 def client() -> Client:
