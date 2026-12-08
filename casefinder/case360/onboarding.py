@@ -688,20 +688,37 @@ def _project_permissions(project: str, token: str) -> dict:
     if response.status_code == 200:
         granted = response.json().get("permissions", [])
         if isinstance(granted, list) and all(item in granted for item in wanted):
-            return {**check, "passed": True, "detail": (
-                "Project permissions checked. Model availability is checked on your first request."
-            )}
-        return {**check, "detail": "Your account needs Vertex AI and quota access to the pilot project."}
+            return {
+                **check,
+                "passed": True,
+                "detail": (
+                    "Project permissions checked. Model availability is checked "
+                    "on your first request."
+                ),
+            }
+        return {
+            **check,
+            "detail": "Your account needs Vertex AI and quota access to the pilot project.",
+        }
     if response.status_code == 401:
         raise SignInRequired("Reconnect your Google account to check access.")
     if response.status_code == 403:
-        return {**check, "detail": "Google denied the permission check. Ask the pilot owner to check your access."}
+        return {
+            **check,
+            "detail": (
+                "Google denied the permission check. Ask the pilot owner to check your access."
+            ),
+        }
     problem = (
         "Google temporarily limited permission checks."
         if response.status_code == 429
         else "Google could not confirm project permissions."
     )
-    return {**check, "temporary": True, "detail": problem + " Wait and select Check my access again."}
+    return {
+        **check,
+        "temporary": True,
+        "detail": problem + " Wait and select Check my access again.",
+    }
 
 
 def _access_probes(root: Path, settings: dict, token: str) -> list[dict]:

@@ -142,7 +142,9 @@ def render_welcome() -> None:
                             "connected. Wait a minute, then select Check my access again."
                         )
                     else:
-                        access_status.text = "Some access is missing. Check VPN and review the details below."
+                        access_status.text = (
+                            "Some access is missing. Check VPN and review the details below."
+                        )
                 except onboarding.SetupError as error:
                     access_status.text = str(error)
                 except Exception:  # noqa: BLE001 - never expose credential diagnostics
