@@ -176,6 +176,8 @@ def study_card(progress: dict, proof: dict, resume=None, *, receipt=False,
             message = "Ready to continue. Your previous work has been saved."
         elif progress.get("stale"):
             message = "Study inputs changed. The affected checks need a new review."
+        elif receipt and (result or {}).get("ledger_is_synthetic") is True:
+            message = "Paused for a simulated receipt check."
         elif pause in PAUSE_REASONS:
             message = "Paused — " + PAUSE_REASONS[pause]
         elif progress.get("next") == "inspect" and not lines:
@@ -287,16 +289,59 @@ def local_checkpoint_message(proof: dict) -> str:
             "No model request was sent.")
 
 
-def review_receipt_message(proof: dict) -> str:
+def pending_draft_receipt(result: dict, view: dict | None = None) -> dict | None:
+    """Prefer the worker's current attempt. A saved report can only add a hold."""
+    current = (view or {}).get("pending_draft_receipt")
+    if isinstance(current, dict) and current:
+        return current
+    if result.get("execution_status") not in ("FAILED", "INTERRUPTED"):
+        return None
+    ledger = result.get("ledger")
+    if not isinstance(ledger, list) or not ledger or not isinstance(ledger[-1], dict):
+        return None
+    last = ledger[-1]
+    phase = last.get("phase")
+    if (isinstance(phase, str)
+            and re.fullmatch(r"generate(?:-[a-z0-9-]+)?|author-lookup-[0-9]+", phase)
+            and last.get("charge_basis") == "full_reservation_uncertain"
+            and type(last.get("charge_pico")) is int and last["charge_pico"] > 0
+            and not any(last.get(k) for k in ("not_sent", "finish", "response_sha256"))):
+        return last
+    return None
+
+
+def draft_receipt_message(result: dict, view: dict | None = None) -> str:
+    row = pending_draft_receipt(result, view)
+    if not row:
+        return ""
+    amount = row.get("charge_pico")
+    reserved = "The reservation"
+    if type(amount) is int and 0 < amount < 2**53:
+        reserved = (f"The USD {amount / 1e12:,.2f} reservation" if amount >= 10**10
+                    else "The reservation of less than USD 0.01")
+    if result.get("ledger_is_synthetic") is True or row.get("simulated") is True:
+        return (f"SQL drafting paused. {reserved} is simulated. This step made no real charge. "
+                "Your saved answers and sources are available. The beta will not resend it.")
+    billing = f"{reserved} remains on hold until usage is verified. The final charge is unknown."
+    return (
+        f"SQL drafting paused. The last request may have reached the provider. {billing} "
+        "Your saved answers and sources are available. The beta will not resend this request. "
+        "Check the saved receipt before continuing."
+    )
+
+
+def review_receipt_message(proof: dict, *, draft: bool = False, simulated: bool = False) -> str:
     """Render only bounded, non-content metadata from the local receipt check."""
     result = proof.get("receipt_check")
     if not isinstance(result, dict):
         return "No verified receipt is available. No new request was sent."
+    charge = "" if simulated else " The charge is still unknown."
     outcome = {
-        "absent": "No response was saved on this computer. The charge is still unknown.",
-        "partial": "The saved response is incomplete. The charge is still unknown.",
+        "absent": "No response was saved on this computer." + charge,
+        "partial": "The saved response is incomplete." + charge,
         "usage_verified": (
-            "The saved response includes verified usage. The review still needs "
+            "Usage is verified. The saved response still needs to be matched to this draft."
+            if draft else "The saved response includes verified usage. The review still needs "
             "to be matched to the saved checkpoint."
         ),
     }.get(result.get("status"), "The saved response could not be verified for this request.")
@@ -309,7 +354,10 @@ def review_receipt_message(proof: dict) -> str:
         details.append("Reference " + reference)
     message = f"{outcome} No new request was sent."
     if details:
-        message += " Keep these details for a billing check. " + " · ".join(details)
+        message += (" " if simulated else " Keep these details for a billing check. ")
+        message += " · ".join(details)
+    if draft and not simulated:
+        message += " Ask the project billing contact to verify usage before retrying."
     return message
 
 

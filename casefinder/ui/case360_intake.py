@@ -28,7 +28,9 @@ from .case360_conversation import (
 )
 from .case360_details import (
     CREDENTIAL_RETRY_MESSAGE,
+    draft_receipt_message,
     local_checkpoint_message,
+    pending_draft_receipt,
     render_json,
     review_available,
     review_receipt_message,
@@ -71,6 +73,9 @@ ERROR_TEXT = {
         "The last scope request has no final receipt. Its charge is still reserved. "
         "Your document review and answers are saved. "
         "Reanalysis is paused to avoid a duplicate charge."
+    ),
+    "DRAFT_RECEIPT_PENDING": (
+        "SQL drafting paused. Check the saved receipt. Your answers and sources are saved."
     ),
     "REVIEW_RECEIPT_PENDING": (
         "SQL review paused. The last request may have been processed. "
@@ -305,7 +310,8 @@ def render(*, run_id: str | None = None) -> None:
     def saved_review_only() -> bool:
         view = model["view"] or {}
         result = model["result"] or {}
-        return bool(view.get("pending_review_receipt") or pending_review_receipt(result)
+        return bool(pending_draft_receipt(result, view)
+                    or view.get("pending_review_receipt") or pending_review_receipt(result)
                     or (view.get("execution_status") == "INTERRUPTED" and view.get("confirmed")
                         and result.get("packages") and not result.get("review_membership_pending")
                         and not controller().state.get("review_scope_handoff")))
@@ -1297,7 +1303,8 @@ def render(*, run_id: str | None = None) -> None:
                     "Its saved dry run could not be verified." if latest else
                     "The current SQL version could not be verified. Open the saved versions below."
                 )
-        draft_cut = interrupted and not result.get("packages") and any(
+        pending_draft = draft_receipt_message(result, view)
+        draft_cut = interrupted and not pending_draft and not result.get("packages") and any(
             row.get("phase") == "generate" and row.get("billing_model") == "gemini-4-neon"
             and row.get("finish") in {"MAX_TOKENS", "CONTINUATION"}
             for row in result.get("ledger", [])
@@ -1308,7 +1315,16 @@ def render(*, run_id: str | None = None) -> None:
             and [row.get("phase") for row in result.get("ledger") or []]
             == ["intake", "intake-compact"]
         )
-        if planning_cut:
+        if pending_draft:
+            with recovery, ui.column().classes("c360-card"):
+                ui.label("Check the last author request").classes("c360-card-title")
+                ui.label(pending_draft)
+                details = ui.label("").props("role=status aria-live=polite")
+                ui.button(
+                    "Check saved receipt",
+                    on_click=lambda label=details: continue_review(receipt_label=label),
+                ).props("outline no-caps")
+        elif planning_cut:
             with recovery, ui.column().classes("c360-card"):
                 ui.label("SQL preparation paused").classes("c360-card-title")
                 ui.label("Your scope and answers are saved. The beta will verify the saved plan "
@@ -1323,7 +1339,7 @@ def render(*, run_id: str | None = None) -> None:
                          "your request budget.")
                 ui.button("Continue drafting SQL", on_click=continue_review).props(
                     "unelevated no-caps")
-        if saved_repair:
+        if saved_repair and not pending_draft:
             with recovery, ui.column().classes("c360-card"):
                 render_saved_repair(
                     result, local_proof,
@@ -1359,13 +1375,14 @@ def render(*, run_id: str | None = None) -> None:
         # modify that artifact or combine spending from different authorizations.
         receipt = view.get("pending_review_receipt") or local_proof.get("pending_review_receipt")
         pending_review = bool(receipt) or pending_review_receipt(result)
+        receipt_hold = bool(pending_draft or pending_review)
         show_study = verified_progress(progress) and not revision_notice
         if show_study:
             with recovery:
                 study_card(
                     progress, local_proof,
                     continue_review if interrupted and progress.get("next") == "review" else None,
-                    receipt=pending_review, result=result, run_id=c.run_id,
+                    receipt=receipt_hold, result=result, run_id=c.run_id,
                 )
         if pending_review:
             last = receipt or result["ledger"][-1]
@@ -1391,7 +1408,7 @@ def render(*, run_id: str | None = None) -> None:
                 ui.button(
                     "Check saved receipt", on_click=lambda: continue_review(receipt_label=details)
                 ).props("outline no-caps")
-        can_resume_original = bool(result.get("packages")) and interrupted and not pending_review
+        can_resume_original = bool(result.get("packages")) and interrupted and not receipt_hold
         if can_resume_original and not revision_notice and not show_study:
             with recovery:
                 original_recovery()
@@ -1400,7 +1417,8 @@ def render(*, run_id: str | None = None) -> None:
             # The version panel loads asynchronously. Its local dry-run label can
             # update, but it must not replace a pending charge or a newer view.
             if (model["result"] is result and model["view"] is view
-                    and not pending_review and not view.get("pending_review_receipt")):
+                    and not receipt_hold
+                    and not view.get("pending_review_receipt")):
                 status.text = current_revision_status(record, validation)
 
         output.clear()
@@ -1409,11 +1427,11 @@ def render(*, run_id: str | None = None) -> None:
                 render_first_draft(preview)
             elif preview_error:
                 ui.label("The saved draft could not be verified. Review the saved report below.")
-            if (not pending_review and c.state.get("review_scope_handoff")
+            if (not receipt_hold and c.state.get("review_scope_handoff")
                     and view.get("phase") != "PREPARED"):
                 ui.button("Build from the saved SQL and study decision",
                           on_click=lambda: launch("build")).props("unelevated no-caps")
-            elif (not pending_review and latest and c.state.get("confirmed")
+            elif (not receipt_hold and latest and c.state.get("confirmed")
                   and view.get("phase") != "PREPARED"
                   and "rebuild_saved_sql" in getattr(c.client, "capabilities", ())):
                 revision = latest["revision"]
@@ -1422,7 +1440,7 @@ def render(*, run_id: str | None = None) -> None:
                     f"Prepare a new draft from V{revision + 1}",
                     on_click=lambda: launch("build", confirm_only=True, saved_sql=selection),
                 ).props("unelevated no-caps")
-            elif (not pending_review and not index and c.state.get("confirmed")
+            elif (not receipt_hold and not index and c.state.get("confirmed")
                   and view.get("confirmed") and view.get("phase") != "PREPARED"
                   and result.get("packages")
                   and (len(result["packages"]) == 1 or (
@@ -1438,7 +1456,7 @@ def render(*, run_id: str | None = None) -> None:
                 ).props("unelevated no-caps")
             recovered = (
                 result.get("execution_status") == "FAILED"
-                and not result.get("packages") and not draft_cut
+                and not result.get("packages") and not draft_cut and not pending_draft
                 and (c.state.get("suggestion_recovery") or c.state.get("scope_recovery"))
                 and not c.state.get("analysis_stale")
             )
@@ -1454,7 +1472,8 @@ def render(*, run_id: str | None = None) -> None:
                               update_revision_status)
         redraw()
         status.text = (
-            ERROR_TEXT["REVIEW_RECEIPT_PENDING"] if pending_review
+            ERROR_TEXT["DRAFT_RECEIPT_PENDING"] if pending_draft
+            else ERROR_TEXT["REVIEW_RECEIPT_PENDING"] if pending_review
             else "First SQL draft saved. Review is incomplete." if preview else revision_notice
         ) or (
             (("Questions and scope recovered. " if c.state.get("scope_recovery")
@@ -1516,6 +1535,19 @@ def render(*, run_id: str | None = None) -> None:
                 if receipt_label is not None:
                     receipt_label.text = status.text
                 return
+            if proof.get("code") == "DRAFT_RECEIPT_PENDING" or (
+                not proof.get("can_resume")
+                and pending_draft_receipt(model["result"] or {}, checked_view)
+            ):
+                if receipt_label is not None:
+                    receipt_label.text = review_receipt_message(
+                        proof, draft=True,
+                        simulated=(model["result"] or {}).get("ledger_is_synthetic") is True,
+                    )
+                else:
+                    await inspect(await c.client.request("get_run", run_id=c.run_id))
+                status.text = ERROR_TEXT["DRAFT_RECEIPT_PENDING"]
+                return
             if proof.get("code") == "REVIEW_RECEIPT_PENDING":
                 if receipt_label is not None:
                     receipt_label.text = review_receipt_message(proof)
@@ -1562,6 +1594,8 @@ def render(*, run_id: str | None = None) -> None:
     async def launch(action="analyze", *, confirm_only: bool = False,
                      saved_sql: dict | None = None) -> None:
         if model["busy"]:
+            return
+        if pending_draft_receipt(model["result"] or {}, model["view"]):
             return
         if saved_review_only() and (
             not saved_sql or not confirm_only or (model["view"] or {}).get("pending_review_receipt")

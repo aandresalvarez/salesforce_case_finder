@@ -11,7 +11,7 @@ from collections.abc import Callable
 from nicegui import ui
 
 from ..case360 import preferences, session
-from .case360_details import render_json
+from .case360_details import pending_draft_receipt, render_json
 from .case360_patient_checks import render_patient_checks
 
 
@@ -815,12 +815,15 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
         else:
             ui.label("Execution: " + result["execution_status"]).classes("cf-h2")
         ui.label("Quality: " + result["quality_status"]).classes("cf-h2")
-        ui.label("Experimental draft for human review. Compilation is not approval.")
+        if result.get("packages"):
+            ui.label("Experimental draft for human review. Compilation is not approval.")
         render_patient_checks(result)
     source_review = partial_source_review(result)
     if source_review:
         render_source_review(source_review)
-    if result.get("stop_reason") and not sources and not source_review and not (
+    if pending_draft_receipt(result):
+        ui.label("Drafting is paused until the last request's receipt is verified.")
+    elif result.get("stop_reason") and not sources and not source_review and not (
         result.get("partial_draft") and result.get("execution_status") == "COMPLETED"
         and result.get("engine_stage") == "BENCHMARK_COMPLETE_WITH_GAPS"
     ):
@@ -889,7 +892,10 @@ def _render_original_result(result: dict, run_id: str | None, reference: dict | 
             if not evidence:
                 ui.label("No source evidence recorded.")
         with ui.tab_panel("SQL"):
-            ui.label("Draft SQL. Export for review; execution is not offered here.")
+            if result.get("packages"):
+                ui.label("Draft SQL. Export for review; execution is not offered here.")
+            else:
+                ui.label("No SQL draft is available in this report.")
             for index, package in enumerate(reversed(result.get("packages", []))):
                 label = "Current SQL" if index == 0 else "Previous SQL"
                 with ui.expansion(f"{label} · version {package.get('version', '')}",
@@ -1010,10 +1016,12 @@ def render_delivery_actions(result: dict, run_id: str, reference: dict) -> None:
         ui.button("Load feedback history", on_click=refresh_feedback)
         save_button = ui.button("Save feedback revision", on_click=save)
         save_button.disable()
-    with ui.expansion("Export selected review package").classes("w-full"):
-        sections = ui.select(["contract", "plan", "requirements", "sql", "sources", "checks",
+    sql = ["sql"] if result.get("packages") else []
+    title = "Export selected review package" if sql else "Export request details"
+    with ui.expansion(title).classes("w-full"):
+        sections = ui.select(["contract", "plan", "requirements", *sql, "sources", "checks",
                               "reviews", "feedback", "accounting"], multiple=True,
-                             value=["contract", "requirements", "sql", "checks", "reviews"],
+                             value=["contract", "requirements", *sql, "checks", "reviews"],
                              label="Include in export").classes("w-full")
         ui.label("Summary, provenance and pending decisions are always included. "
                  "Full prompts, raw traces and credentials are excluded.")

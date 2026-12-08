@@ -1491,3 +1491,96 @@ def test_verified_sql_survives_intake_loss_after_result_arrives(render, monkeypa
             assert all(m in {"intake_get", "get_run"} for m, _ in client.calls)
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("notice", [False, True])
+def test_draft_reservation_reopens_as_read_only_even_after_an_earlier_cutoff(
+        render, monkeypatch, notice):
+    from casefinder.ui.case360_details import draft_receipt_message
+
+    held = {"phase": "generate-continue-1", "charge_pico": 2_420_000_000_000}
+
+    class AuthorClient(IntakeClient):
+        def view(self):
+            item = {**super().view(), "execution_status": "FAILED"}
+            if notice:
+                item["pending_draft_receipt"] = held
+            return item
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "prepare_resume":
+                self.calls.append((method, params))
+                await asyncio.sleep(0)
+                return {"can_resume": False, "code": "DRAFT_RECEIPT_PENDING",
+                        "pending_draft_receipt": held,
+                        "receipt_check": {"status": "absent", "request_ref": "d" * 16,
+                                          "body": "do not display"}}
+            return await super().request(method, params, **kwargs)
+
+        async def artifact(self, run_id, reference):
+            result = await super().artifact(run_id, reference)
+            if reference["artifact_id"] == "result":
+                ledger = [{"phase": "generate", "billing_model": "gemini-4-neon",
+                           "finish": "MAX_TOKENS"}]
+                # A later attempt may be more recent than the visible report.
+                if not notice:
+                    ledger.append({**held, "charge_basis": "full_reservation_uncertain"})
+                result.update(execution_status="FAILED", quality_status="HOLD",
+                              ledger=ledger, packages=[], stop_reason="network interrupted")
+            return result
+
+    client = AuthorClient(analyzed=True)
+    client.state["questions"][0].update(answer="At library registration", status="answered")
+    state = copy.deepcopy(client.state)
+    tree, restore = setup(render, monkeypatch, client)
+    monkeypatch.setattr(flow, "render_result", lambda *args: None)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        with tree.client:
+            for _ in range(2):
+                await restore()
+                assert "At library registration" in tree.text
+                assert "USD 2.42 reservation" in tree.text
+                assert "final charge is unknown" in tree.text
+                assert "Continue drafting SQL" not in tree.button_labels()
+                assert "Confirm summary and build SQL" not in tree.button_labels()
+                assert "Confirm scope only" not in tree.button_labels()
+                analysis = next(b for b in tree.buttons() if b.text == "Analyze request")
+                assert not analysis.visible and not analysis.enabled
+                press(tree, "Check saved receipt")
+                press(tree, "Check saved receipt")
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                assert "Reference " + "d" * 16 in tree.text
+                assert "do not display" not in tree.text
+                assert "No new request was sent" in tree.text
+                assert "billing contact" in tree.text
+
+    asyncio.run(check())
+    assert client.state == state
+    calls = [op for op, _ in client.calls]
+    assert calls.count("prepare_resume") == 2
+    assert set(calls) <= {"get_run", "intake_get", "prepare_resume"}
+    assert "simulated" in draft_receipt_message({"ledger_is_synthetic": True},
+                                                 {"pending_draft_receipt": held})
+
+
+def test_only_the_current_unsettled_author_step_can_hold_a_draft():
+    from casefinder.ui.case360_details import draft_receipt_message, pending_draft_receipt
+
+    row = {"phase": "generate", "charge_pico": 1_000_000_000_000,
+           "charge_basis": "full_reservation_uncertain", "error": "private notes"}
+    report = {"execution_status": "FAILED", "ledger": [row]}
+    assert "private" not in draft_receipt_message(report)
+    for phase in ("generate-cohort", "generate-part-2", "author-lookup-7"):
+        assert pending_draft_receipt({**report, "ledger": [{**row, "phase": phase}]})
+    for state in ("COMPLETED", "RUNNING", "PREPARED"):
+        assert not pending_draft_receipt({**report, "execution_status": state})
+    for update in ({"finish": "STOP"}, {"finish": "MAX_TOKENS"}, {"finish": "CONTINUATION"},
+                   {"response_sha256": "a" * 64}, {"not_sent": True}, {"phase": "intake"},
+                   {"phase": "generateExtra"}, {"phase": "repair"}, {"phase": "review"},
+                   {"charge_pico": 0}, {"charge_pico": True}, {"charge_pico": "raw"}):
+        assert not pending_draft_receipt({**report, "ledger": [row, {**row, **update}]})
+    for ledger in ([], None, {}, [None], [45]):
+        assert not pending_draft_receipt({**report, "ledger": ledger})

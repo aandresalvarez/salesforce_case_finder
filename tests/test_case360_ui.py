@@ -492,3 +492,24 @@ def test_dated_example_rows_are_marked_as_technical_leads(render):
     for expected in ("values to exclude", "relationship is unconfirmed", "A · Open",
                      "Z · Closed", "2026-03-20", "loans.state → site.labels.code"):
         assert expected in screen.text
+
+
+@pytest.mark.parametrize("has_sql", [False, True])
+def test_exports_describe_only_available_artifacts(render, monkeypatch, has_sql):
+    from casefinder.case360 import session
+    from casefinder.ui.case360_result import _render_original_result
+
+    monkeypatch.setattr(session, "client", lambda: object())
+    sql = "SELECT registration FROM library"
+    report = {"execution_status": "FAILED", "quality_status": "HOLD",
+              "contract": {"requirements": [{"id": "R1", "statement": "One row per card"}]},
+              "packages": [{"package": {"cohort": {"sql": sql}}, "deliveries": []}]
+              if has_sql else []}
+    tree = render(_render_original_result, report, "test-report", {"sha256": "a" * 64})
+    export = next(s for s in tree.of_type("Select") if "accounting" in s.options)
+    assert ("sql" in export.value) is has_sql
+    assert ("sql" in export.options) is has_sql
+    assert ("Experimental draft" in tree.text) is has_sql
+    assert ("Draft SQL. Export" in tree.text) is has_sql
+    assert (sql in tree.text) is has_sql
+    assert ("No SQL draft is available in this report." in tree.text) is not has_sql
