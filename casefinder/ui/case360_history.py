@@ -207,6 +207,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
         except ERRORS as error:
             status.text = str(error)
 
+    def still_open(selected, run_id: str) -> bool:
+        return not selected.is_deleted and selection.value == [run_id]
+
     async def inspect() -> None:
         panel.clear()
         try:
@@ -218,12 +221,69 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             with panel:
                 selected = ui.column().classes("w-full")
             view = await c.request("get_run", run_id=run_id)
-            if selected.is_deleted:
+            if still_open(selected, run_id):
+                await display(c, run_id, view, selected)
+        except ERRORS as error:
+            status.text = str(error)
+
+    async def display(c, run_id, view, selected) -> None:
+        if not still_open(selected, run_id):
+            return
+        selected.clear()
+        with selected:
+            notice = ui.label("")
+            preview = ui.column().classes("w-full")
+            details = ui.column().classes("w-full")
+        shown = None
+        unavailable = None
+        active = {"STARTING", "RUNNING", "CANCEL_REQUESTED"}
+        followed = view["execution_status"] in active
+        try:
+            while still_open(selected, run_id):
+                running = view["execution_status"] in active
+                if running:
+                    items = view.get("progress") or []
+                    if items:
+                        from .case360_conversation import progress_text
+                        notice.text = progress_text(items[-1])
+                    else:
+                        notice.text = "Analysis in progress · " + view.get("phase", "")
+                ref = view.get("first_draft_artifact")
+                if running and view.get("draft_available"):
+                    ref = ref or view.get("artifact")
+                if ref and ref["sha256"] not in (shown, unavailable):
+                    try:
+                        draft = await c.artifact(run_id, ref)
+                    except ERRORS:
+                        # A missing preview must not hide a charge or the final report.
+                        unavailable = ref["sha256"]
+                        draft = {}
+                    if not still_open(selected, run_id):
+                        return
+                    if draft.get("packages"):
+                        from .case360_result import render_first_draft
+                        preview.clear()
+                        with preview:
+                            render_first_draft(draft)
+                        shown = ref["sha256"]
+                if not running:
+                    break
+                await asyncio.sleep(0.5)
+                if not still_open(selected, run_id) or getattr(c, "quiescing", False):
+                    return
+                view = await c.request("get_run", run_id=run_id)
+            if not still_open(selected, run_id):
                 return
             result = await c.artifact(run_id, view["artifact"]) if view.get("artifact") else None
-            if selected.is_deleted:
+            if not still_open(selected, run_id):
                 return
-            with selected:
+            notice.text = ""
+            if not (result or {}).get("packages"):
+                if view.get("draft_unverified") or unavailable:
+                    notice.text = "Could not verify the draft. Reopen this request to retry."
+                elif shown:
+                    notice.text = "Review is incomplete. This draft is for inspection only."
+            with details:
                 automatic = saved_repair_candidate(result or {}, view) and (
                     "saved_patient_repair" in getattr(c, "capabilities", ())
                 )
@@ -258,6 +318,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     ):
                         from .case360_result import render_first_draft
                         render_first_draft(result)
+                    elif shown and not versions and "execution_status" in result:
+                        with ui.expansion("Review attempt details").classes("w-full"):
+                            render_result(result, run_id, view["artifact"])
                     elif "execution_status" in result:
                         render_result(result, run_id, view["artifact"])
                     else:
@@ -270,14 +333,24 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     feedback = first if first is not None else ui.column().classes("w-full")
                     button = ui.button(
                         "Check saved checkpoint",
-                        on_click=lambda: inspect_checkpoint(run_id, feedback, button, result),
+                        on_click=lambda: inspect_checkpoint(
+                            run_id, feedback, button, result, selected
+                        ),
                     )
                     if automatic:
-                        await inspect_checkpoint(run_id, feedback, button, result)
-        except ERRORS as error:
-            status.text = str(error)
+                        await inspect_checkpoint(run_id, feedback, button, result, selected)
+            if (result or {}).get("packages") and not preview.is_deleted:
+                preview.clear()
+            if followed and still_open(selected, run_id):
+                await refresh()
+        except ERRORS:
+            if still_open(selected, run_id):
+                notice.text = ("Could not refresh review status. Reopen this request "
+                               "to check progress without restarting it.")
 
-    async def inspect_checkpoint(run_id: str, feedback, button, result: dict | None) -> None:
+    async def inspect_checkpoint(
+        run_id: str, feedback, button, result: dict | None, selected
+    ) -> None:
         if not button.enabled:
             return
         button.disable()
@@ -291,7 +364,9 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             feedback.clear()
             with feedback:
                 if proof.get("saved_patient_repair"):
-                    render_saved_repair(result or {}, proof, lambda: resume(run_id, proof))
+                    render_saved_repair(
+                        result or {}, proof, lambda: resume(run_id, proof, selected)
+                    )
                     return
                 if proof.get("code") in {
                     "CHECKPOINT_READ_ONLY", "REVIEW_BUDGET_HOLD", "RECOVERY_BUDGET_HOLD"
@@ -313,7 +388,7 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
                     if not proceed.enabled or proceed.is_deleted:
                         return
                     proceed.disable()
-                    await resume(run_id, proof)
+                    await resume(run_id, proof, selected)
 
                 proceed = ui.button("Resume verified checkpoint", on_click=start_once)
         except ERRORS as error:
@@ -325,19 +400,18 @@ def render_history(on_clear: Callable[[], None] | None = None) -> None:
             if not button.is_deleted:
                 button.enable()
 
-    async def resume(run_id: str, proof: dict) -> None:
+    async def resume(run_id: str, proof: dict, selected) -> None:
+        if not still_open(selected, run_id):
+            return
         try:
             c = session.client()
             view = await c.request("resume_run", {"checkpoint_sha256": proof["checkpoint_sha256"]},
                                    run_id=run_id, request_id="resume-" + proof["checkpoint_sha256"])
-            while view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}:
-                status.text = "Resuming: " + view["phase"]
-                await asyncio.sleep(0.25)
-                view = await c.request("get_run", run_id=run_id)
-            status.text = "Execution: " + view["execution_status"]
-            await refresh()
+            if still_open(selected, run_id):
+                await display(c, run_id, view, selected)
         except ERRORS as error:
-            status.text = str(error)
+            if still_open(selected, run_id):
+                status.text = str(error)
 
     async def stop_selected() -> None:
         try:

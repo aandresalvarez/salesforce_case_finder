@@ -4,14 +4,16 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 
 ## Install or update
 
-1. If Case Finder already has **Case 360 Beta** in the sidebar, start there. To install the companion or update an older version, open **Settings → Manage beta installation**. If you see the connection screen first, open **Case 360 Beta settings** there.
-2. Choose **Install from private ZIP** or **Update from private ZIP** and select the ZIP you received. Close an older beta window after it saves your work. Click **Case 360 Beta** to open the installed version.
-3. On a new computer, install the supplied wheel first. From the folder containing the wheel, use Terminal on Mac or PowerShell on Windows. If you need uv, follow the Case Finder README.
+1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc11-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc12-py3-none-any.whl
+casefinder --version
 casefinder
 ```
+
+2. Check that the version is `2.2.3rc12`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
+3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
 
 ## Connect your own account
 
@@ -43,6 +45,13 @@ shows what the saved evidence could verify on your computer.
 
 
 ## Review a saved draft
+
+Reopen the request in **History and clean data**. **First SQL draft** shows
+the SQL while the reviewer is still working. If review stops, inspect the
+draft and expand **Review attempt details** for the status of that attempt.
+Select **Check saved checkpoint** to see whether it is safe to continue.
+Only **Resume verified checkpoint** starts work from that checkpoint.
+Keep the SQL under review while any checks are unresolved.
 
 - You can open a different request while the beta checks saved evidence. Reopen the original request to see its findings. If a local check fails to load, select **Retry saved checks**. This reads the saved evidence without calling the model.
 - **Awaiting evidence** means the saved checks cannot yet establish whether a requirement is met. Open **Review findings and evidence** to see which items need attention. Keep the draft under review while a hold is open.

@@ -37,6 +37,7 @@ from .case360_details import (
 from .case360_result import (
     partial_requirements,
     pending_filter_sources,
+    render_first_draft,
     render_result,
     repair_notice,
     saved_stop_reason,
@@ -1131,16 +1132,23 @@ def render(*, run_id: str | None = None) -> None:
                     "Analysis in progress. Saved SQL and completed work remain in history."
                 ).classes("c360-detail-note")
         visible_draft = None
+        draft = None
+        unreadable = None
         while view["execution_status"] in {"STARTING", "RUNNING", "CANCEL_REQUESTED"}:
-            reference = view.get("artifact")
-            if view.get("draft_available") and reference and reference["sha256"] != visible_draft:
-                draft = await c.client.artifact(c.run_id, reference)
-                if draft.get("packages"):
-                    output.clear()
-                    with output:
-                        from .case360_result import render_first_draft
-                        render_first_draft(draft)
-                visible_draft = reference["sha256"]
+            reference = view.get("first_draft_artifact") or view.get("artifact")
+            if (view.get("draft_available") and reference
+                    and reference["sha256"] not in (visible_draft, unreadable)):
+                try:
+                    candidate = await c.client.artifact(c.run_id, reference)
+                except ERRORS:
+                    unreadable = reference["sha256"]
+                else:
+                    if candidate.get("packages"):
+                        output.clear()
+                        with output:
+                            render_first_draft(candidate)
+                        draft = candidate
+                        visible_draft = reference["sha256"]
             progress = view.get("progress", [])
             status.text = progress_text(progress[-1]) if progress else "Starting analysis…"
             activity.clear()
@@ -1164,8 +1172,26 @@ def render(*, run_id: str | None = None) -> None:
             redraw()
             status.text = "Scope confirmed and ready for the SQL author."
             return
+        if view.get("draft_unverified") and not view.get("artifact"):
+            status.text = "Could not verify the saved draft. Reopen this request to retry."
+            return
         result = await c.client.artifact(c.run_id, view["artifact"])
         model["result"] = result
+        # A preview is read-only. Only the report can enable decisions,
+        # repairs, exports and further authoring.
+        separate = view.get("first_draft_artifact") if not result.get("packages") else None
+        preview = None
+        preview_error = view.get("draft_unverified")
+        if separate:
+            try:
+                preview = (draft if visible_draft == separate["sha256"]
+                           else await c.client.artifact(c.run_id, separate))
+            except ERRORS:
+                preview_error = True
+            if preview and preview.get("packages"):
+                output.clear()
+                with output:
+                    render_first_draft(preview)
         # The bound result is already verified. Keep a read-only copy on screen
         # while the intake, checkpoint, budget and optional reviews are read.
         if result.get("packages"):
@@ -1375,6 +1401,10 @@ def render(*, run_id: str | None = None) -> None:
 
         output.clear()
         with output:
+            if preview and preview.get("packages"):
+                render_first_draft(preview)
+            elif preview_error:
+                ui.label("The saved draft could not be verified. Review the saved report below.")
             if (not pending_review and c.state.get("review_scope_handoff")
                     and view.get("phase") != "PREPARED"):
                 ui.button("Build from the saved SQL and study decision",
@@ -1420,7 +1450,8 @@ def render(*, run_id: str | None = None) -> None:
                               update_revision_status)
         redraw()
         status.text = (
-            ERROR_TEXT["REVIEW_RECEIPT_PENDING"] if pending_review else revision_notice
+            ERROR_TEXT["REVIEW_RECEIPT_PENDING"] if pending_review
+            else "First SQL draft saved. Review is incomplete." if preview else revision_notice
         ) or (
             (("Questions and scope recovered. " if c.state.get("scope_recovery")
               else "Suggestions recovered. ")

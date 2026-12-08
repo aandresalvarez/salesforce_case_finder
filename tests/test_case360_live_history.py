@@ -1,0 +1,189 @@
+"""A resumed first draft must be readable before the review exits."""
+
+import asyncio
+
+import pytest
+from nicegui import core, ui
+
+from casefinder.case360 import session
+from casefinder.ui import case360_history, case360_page
+
+SQL = "WITH cards AS (SELECT 1031 AS card) SELECT card FROM cards"
+FIRST = {"artifact_id": "first_draft", "sha256": "1" * 64}
+REPORT = {"artifact_id": "result", "sha256": "2" * 64}
+LAST = {"artifact_id": "result", "sha256": "3" * 64}
+PHASE = "Independent review pending"
+
+
+class Review:
+    capabilities = ("first_draft",)
+
+    def __init__(self, active=False):
+        self.active = active
+        self.entered = asyncio.Event()
+        self.finish = asyncio.Event()
+        self.completed = asyncio.Event()
+        self.calls = []
+        self.artifacts = []
+        self.failure = False
+        self.reads = 0
+        self.park = False
+        self.reading = asyncio.Event()
+        self.release = asyncio.Event()
+        self.detached = True
+
+    def view(self, run_id):
+        row = {"revision": 1, "run_id": run_id, "mode": "request",
+               "execution_status": "INTERRUPTED", "phase": "SAVED", "artifact": REPORT}
+        if run_id == "second" or not self.active:
+            return row
+        if self.finish.is_set():
+            return {**row, "execution_status": "FAILED" if self.failure else "COMPLETED",
+                    "artifact": LAST, "draft_available": True,
+                    **({"first_draft_artifact": FIRST} if self.failure else {})}
+        return {**row, "execution_status": "RUNNING", "phase": "REVIEW",
+                "draft_available": True,
+                **({"first_draft_artifact": FIRST} if self.detached else {"artifact": FIRST})}
+
+    async def request(self, method, params=None, *, run_id=None, request_id=None):
+        self.calls.append((method, run_id, request_id))
+        if method == "list_runs":
+            return {"total": 2, "runs": [self.view("one"), self.view("second")]}
+        if method == "prepare_resume":
+            return {"can_resume": True, "verified_checkpoint": True, "budget": {},
+                    "checkpoint_sha256": "c" * 64, "mode": "resume_desktop_generation",
+                    "reused_generation": False}
+        if method == "resume_run":
+            self.active = True
+            return self.view(run_id)
+        assert method == "get_run"
+        if self.active and run_id == "one":
+            self.reads += 1
+            if self.reads >= 2 and not self.finish.is_set():
+                self.entered.set()
+                await self.finish.wait()
+        return self.view(run_id)
+
+    async def artifact(self, run_id, ref):
+        self.artifacts.append((run_id, ref))
+        pack = {"packages": [{"version": 1, "package": {"cohort": {"sql": SQL}}}]}
+        if ref == FIRST:
+            self.reading.set()
+            if self.park:
+                await self.release.wait()
+            return {**pack, "execution_status": "RUNNING", "quality_status": "HOLD"}
+        if ref == LAST:
+            self.completed.set()
+            if not self.failure:
+                return {**pack, "execution_status": "COMPLETED", "quality_status": "HOLD"}
+        return {"execution_status": "FAILED", "quality_status": "HOLD", "packages": [],
+                "note": "Interrupted review" if ref == LAST else "Start of " + run_id}
+
+
+def exercise(render, monkeypatch, client, task):
+    monkeypatch.setattr(session, "client", lambda: client)
+
+    def show(result, run_id, ref):
+        ui.label(result.get("note", "Finished review for " + run_id))
+        for pkg in result["packages"]:
+            ui.code(pkg["package"]["cohort"]["sql"], language="sql")
+
+    monkeypatch.setattr(case360_page, "render_result", show)
+    tree = render(case360_history.render_history)
+
+    async def check():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+
+        def click(label):
+            tree.press(next(b for b in tree.buttons() if b.text == label and not b.is_deleted))
+
+        with tree.client:
+            click("Refresh history")
+            await asyncio.sleep(0)
+            tree.of_type("Select")[0].value = ["one"]
+            click("Open selected request")
+            await asyncio.sleep(0)
+            try:
+                await task(tree, click)
+            finally:
+                client.finish.set()
+                client.release.set()
+                await asyncio.sleep(0)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("scenario", ["resume", "reopen", "failed", "previous protocol"])
+def test_live_recovery(render, monkeypatch, scenario):
+    client = Review(active=scenario == "reopen")
+    client.failure = scenario == "failed"
+    client.detached = scenario != "previous protocol"
+
+    async def check(tree, click):
+        if scenario != "reopen":
+            click("Check saved checkpoint")
+            await asyncio.sleep(0)
+            click("Resume verified checkpoint")
+            click("Resume verified checkpoint")
+        await asyncio.wait_for(client.entered.wait(), 4)
+        assert SQL in tree.text and PHASE.lower() in tree.text.lower()
+        assert client.artifacts.count(("one", FIRST)) == 1
+        dispatches = [c for c in client.calls if c[0] == "resume_run"]
+        expected = [] if scenario == "reopen" else [("resume_run", "one", "resume-" + "c" * 64)]
+        assert dispatches == expected
+        client.finish.set()
+        await asyncio.wait_for(client.completed.wait(), 3)
+        await asyncio.sleep(0)
+        assert SQL in tree.text
+        assert ("Interrupted review" if client.failure else "Finished review for one") in tree.text
+        assert "Start of one" not in tree.text
+
+    exercise(render, monkeypatch, client, check)
+
+
+def test_late_draft_does_not_replace_another_request(render, monkeypatch):
+    client = Review(active=True)
+    client.park = True
+
+    async def check(tree, click):
+        await asyncio.wait_for(client.reading.wait(), 3)
+        tree.of_type("Select")[0].value = ["second"]
+        click("Open selected request")
+        await asyncio.sleep(0)
+        client.release.set()
+        client.finish.set()
+        await asyncio.sleep(0.1)
+        assert "Start of second" in tree.text and SQL not in tree.text
+        assert ("one", LAST) not in client.artifacts
+
+    exercise(render, monkeypatch, client, check)
+
+
+@pytest.mark.parametrize("failure", ["report", "preview"])
+def test_a_failed_read_keeps_the_other_artifact_and_does_not_restart(
+    render, monkeypatch, failure
+):
+    class Interrupted(Review):
+        async def artifact(self, run_id, ref):
+            if ref == (LAST if failure == "report" else FIRST):
+                if ref == LAST:
+                    self.completed.set()
+                raise TimeoutError("private diagnostic")
+            return await super().artifact(run_id, ref)
+
+    client = Interrupted(active=True)
+    client.failure = True
+
+    async def check(tree, click):
+        await asyncio.wait_for(client.entered.wait(), 4)
+        client.finish.set()
+        await asyncio.wait_for(client.completed.wait(), 3)
+        await asyncio.sleep(0)
+        assert "private diagnostic" not in tree.text
+        if failure == "report":
+            assert SQL in tree.text and "Could not refresh review status" in tree.text
+        else:
+            assert "Interrupted review" in tree.text and "Could not verify the draft" in tree.text
+        assert not any(c[0] == "resume_run" for c in client.calls)
+
+    exercise(render, monkeypatch, client, check)

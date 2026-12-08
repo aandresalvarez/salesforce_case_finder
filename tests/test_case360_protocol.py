@@ -56,17 +56,22 @@ def fake(tmp_path: Path, operation: str) -> Client:
     return Client(FakeRuntime(script))
 
 
-def test_known_pre_reference_worker_can_open_history_but_cannot_claim_new_method(tmp_path):
+@pytest.mark.parametrize("method", ["check_saved_references", "first_draft"])
+def test_previous_workers_can_open_history_but_cannot_claim_new_features(tmp_path, method):
     from copy import deepcopy
 
-    from casefinder.case360.client import PRE_REFERENCE_SCHEMA_HASH
+    from casefinder.case360.client import PRE_DRAFT_SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH
     from casefinder.case360.models import SCHEMA
 
     schema = deepcopy(SCHEMA)
-    method = "check_saved_references"
-    assert schema["$defs"]["command"]["oneOf"].pop()["properties"]["method"]["const"] == method
+    commands = schema["$defs"]["command"]["oneOf"]
+    read = next(c for c in commands if c["properties"]["method"]["const"] == "read_artifact")
+    artifact = read["properties"]["params"]["properties"]["artifact_id"]
+    artifact["pattern"] = artifact["pattern"].replace("|first_draft", "")
+    if method == "check_saved_references":
+        assert commands.pop()["properties"]["method"]["const"] == method
     old = hashlib.sha256((json.dumps(schema, indent=2) + "\n").encode()).hexdigest()
-    assert old == PRE_REFERENCE_SCHEMA_HASH
+    assert old == (PRE_DRAFT_SCHEMA_HASH if method == "first_draft" else PRE_REFERENCE_SCHEMA_HASH)
 
     async def check():
         for claims in (False, True):
@@ -85,7 +90,10 @@ def test_known_pre_reference_worker_can_open_history_but_cannot_claim_new_method
                 else:
                     assert (await client.request("health"))["ready"]
                     with pytest.raises(BridgeError) as err:
-                        await client.request(method)
+                        if method == "first_draft":
+                            await client.request("read_artifact", {"artifact_id": method})
+                        else:
+                            await client.request(method)
                     assert err.value.code == "METHOD_UNAVAILABLE"
             finally:
                 await client.close()
@@ -161,4 +169,6 @@ def test_large_artifact_is_reassembled_and_hash_checked():
         assert await client.artifact("run-1", reference) == json.loads(payload)
         with pytest.raises(BridgeError, match="verified"):
             await client.artifact("run-1", {**reference, "sha256": "0" * 64})
+        with pytest.raises(BridgeError, match="verified"):
+            await client.artifact("run-1", {**reference, "artifact_id": "first_draft"})
     asyncio.run(check())
