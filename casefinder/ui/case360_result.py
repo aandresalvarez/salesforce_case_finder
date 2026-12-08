@@ -576,6 +576,51 @@ def _dictionary_pairs(report: dict, package: dict | None) -> list[dict]:
     return safe
 
 
+def _window_gaps(report: dict, package: dict | None) -> list[dict]:
+    """Display trace gaps only for the affected SQL bytes and linked requirements."""
+    rows = report.get("window_gaps")
+    if not package or not isinstance(rows, list) or not rows:
+        return []
+    if report.get("package_sha256", package.get("package_sha256")) != package.get("package_sha256"):
+        return []
+    hashes = _delivery_hashes(package)
+    linked = {d["id"]: d.get("requirement_ids") for d in package.get("deliveries", []) if d.get("id")}
+    valid = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") != "UNKNOWN" or row.get("reason") != "EVENT_WINDOW_NOT_TRACED":
+            continue
+        target, source = row.get("delivery_id"), row.get("table")
+        columns, ids = row.get("date_columns"), row.get("requirement_ids")
+        if (
+            not isinstance(target, str) or target not in hashes or hashes[target] != row.get("sql_sha256")
+            or not isinstance(source, str) or not re.fullmatch(r"[\w-]+(?:\.[\w-]+){0,2}", source, re.ASCII)
+            or not re.fullmatch("[0-9a-f]{64}", str(row.get("observation_sha256")))
+            or not isinstance(columns, list) or not columns
+            or not all(isinstance(c, str) and re.fullmatch(r"[A-Za-z_]\w{0,127}", c, re.ASCII) for c in columns)
+            or not isinstance(ids, list) or not ids or not isinstance(linked.get(target), list)
+            or not all(isinstance(k, str) and k and k in linked[target] for k in ids)
+        ):
+            continue
+        valid[(target, source, tuple(columns), tuple(ids), row["observation_sha256"])] = row
+    return list(valid.values())
+
+
+def _render_window_gaps(rows: list[dict]) -> None:
+    if not rows:
+        return
+    ui.label("Check the study period").classes("font-semibold")
+    ui.label("These outputs may include records outside the agreed dates. "
+             "Sorting by date or filtering another output does not limit which records count.")
+    ui.label("Check the event date against the study rules. Compare two records for one participant, "
+             "one just inside the period and one just outside.")
+    for row in rows:
+        ui.label(f"{row['delivery_id']} · {row['table']}").classes("font-medium break-all")
+        ui.label(f"Dates read without a matching time filter: {', '.join(row['date_columns'])}. "
+                 "Confirm which date represents the event.").classes("break-words")
+        ui.label(f"Requirements {', '.join(row['requirement_ids'])} · SQL {row['sql_sha256'][:12]} · "
+                 f"Schema {row['observation_sha256'][:12]}").classes("text-xs text-slate-600")
+
+
 def _event_dates(report: dict, package: dict | None) -> list[dict]:
     """Show date evidence only for this delivery, with a complete row inventory."""
     rows = report.get("event_dates")
@@ -762,7 +807,8 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     usage = _field_usage(report, package)
     pairs = _dictionary_pairs(report, package)
     dates = _event_dates(report, package)
-    if not pending and not unbound and not usage and not pairs and not dates:
+    gaps = _window_gaps(report, package)
+    if not pending and not unbound and not usage and not pairs and not dates and not gaps:
         return
     routes = report.get("source_routes") or {}
     original = routes.get("status") == "ORIGINAL_SNAPSHOT"
@@ -770,6 +816,7 @@ def _render_contrasts(report: dict | None, package: dict | None = None) -> None:
     with ui.column().classes("w-full gap-1"):
         ui.label("Filters to check before using this draft").classes("font-semibold")
         ui.label("Check who qualifies separately from what counts for each participant.")
+        _render_window_gaps(gaps)
         render_event_dates(dates)
         render_dictionary_pairs(pairs)
         if usage:

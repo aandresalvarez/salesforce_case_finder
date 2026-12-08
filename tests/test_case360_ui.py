@@ -184,6 +184,33 @@ def test_projection_with_a_codebook_still_needs_verification_for_the_derived_fie
     assert "No SQL was drafted" in tree.text and "Confirm scope" not in tree.button_labels()
 
 
+def test_event_window_warning_stays_with_the_affected_delivery_and_requirement(render):
+    import hashlib
+
+    from casefinder.ui.case360_result import _render_contrasts, _window_gaps
+
+    sql = "SELECT return_date FROM library.loans"
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    output = dict(id="returns", sql=sql, sql_sha256=digest, requirement_ids=["period"])
+    package = dict(package_sha256="a" * 64, deliveries=[output])
+    row = dict(delivery_id="returns", sql_sha256=digest, requirement_ids=["period"],
+               table="library.loans", date_columns=["return_date"], observation_sha256="c" * 64,
+               status="UNKNOWN", reason="EVENT_WINDOW_NOT_TRACED")
+    report = dict(schema="case360_condition_contrasts/1", window_gaps=[row, row])
+    assert _window_gaps(report, package) == [row]
+    shown = render(lambda: _render_contrasts(report, package))
+    assert "Check the study period" in shown.text and "one just outside" in shown.text
+    assert "returns · library.loans" in shown.text and "return_date" in shown.text
+    assert digest[:12] in shown.text and "c" * 12 in shown.text
+    for change in (dict(sql=sql + " LIMIT 1"), dict(requirement_ids=["age"]), dict(id="loans")):
+        assert not _window_gaps(report, dict(deliveries=[{**output, **change}]))
+    assert not _window_gaps({**report, "package_sha256": "b" * 64}, package)
+    for invalid in (dict(table="bad name"), dict(status="PASS"), dict(requirement_ids=[]),
+                    dict(date_columns=[""]), dict(observation_sha256="wrong"), dict(delivery_id=[])):
+        assert not _window_gaps(dict(window_gaps=[{**row, **invalid}]), package)
+    assert _window_gaps(dict(window_gaps=[None, row, {}]), package) == [row]
+
+
 def test_event_date_warning_follows_the_delivered_statement_and_test_inventory(render):
     import hashlib
 

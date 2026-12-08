@@ -75,6 +75,15 @@ reference shown on screen. Do not start a duplicate request.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
 - Select **Compare SQL** on a saved revision or a later author draft. Check the cohort and each added, removed or changed output. Changing the study list can change the cohort even when the SQL is identical.
 
+### Check the study period
+
+If you see this warning, open the named output and look up the linked study
+rule. Check which event date the study requires. Choose one example just
+inside the period and another just outside it. Verify the same boundary in
+any totals that count these events. Sorting the rows by date can still leave
+both examples in the result. Request a correction if the wrong record counts.
+A draft without this warning still needs your review.
+
 ## Keep review notes and request a SQL correction
 
 1. Open **Analyst feedback** on the saved report. Your notes load automatically.
