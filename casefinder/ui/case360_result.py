@@ -1032,6 +1032,9 @@ def render_delivery_actions(result: dict, run_id: str, reference: dict) -> None:
         ui.label("Summary, provenance and pending decisions are always included. "
                  "Full prompts, raw traces and credentials are excluded.")
         ui.label("Sources may include selected private evidence. Choose them explicitly.")
+        if sql:
+            ui.label("If the beta supports correction requests, selecting SQL and feedback "
+                     "includes the linked queries from this report, even earlier versions.")
 
         async def export() -> None:
             try:

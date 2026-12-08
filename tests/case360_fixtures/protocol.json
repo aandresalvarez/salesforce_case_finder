@@ -329,6 +329,34 @@
         "snapshot_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "offset": 0
       }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": 0,
+          "query_index": 1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
     }
   ],
   "invalid": [
@@ -897,6 +925,175 @@
         "contract_sha256": null,
         "snapshot_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "offset": 0
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 0,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": 0,
+          "query_index": 1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "not-a-hash",
+          "revision": 0,
+          "query_index": 1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": false,
+          "query_index": 1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": 0,
+          "query_index": -1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": 0,
+          "query_index": 1,
+          "sql_sha256": null
+        }
+      }
+    },
+    {
+      "protocol": "case360.desktop/1",
+      "kind": "command",
+      "request_id": "product-fixture",
+      "run_id": "run-synthetic",
+      "method": "save_feedback",
+      "params": {
+        "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "expected_revision": 0,
+        "analyst": "Synthetic analyst",
+        "environment": "Synthetic desktop",
+        "useful": false,
+        "requirement_ids": [
+          "R0"
+        ],
+        "category": "omission",
+        "proposal": "A required field is missing.",
+        "correction_minutes": 12.5,
+        "correction_target": {
+          "version": 2,
+          "package_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "revision": 0,
+          "query_index": 1,
+          "sql_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "sql": "SELECT 42"
+        }
       }
     }
   ]

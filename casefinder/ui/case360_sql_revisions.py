@@ -475,6 +475,14 @@ def render_versions(
                         from .case360_compare import render_comparison
 
                         render_comparison(parent, record, source="the source draft")
+                        if (not result.get("archived_read_only") and result.get("contract")
+                                and "sql_correction_requests" in getattr(
+                                    client, "capabilities", ())):
+                            from .case360_feedback import render_feedback
+
+                            render_feedback(result, run_id, reference["sha256"], review_copy=record)
+                            ui.label("To export correction requests, select the original analysis "
+                                     "and include SQL and feedback.").classes("c360-detail-note")
 
             def select_version() -> None:
                 try:

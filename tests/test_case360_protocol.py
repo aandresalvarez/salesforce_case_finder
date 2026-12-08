@@ -56,28 +56,41 @@ def fake(tmp_path: Path, operation: str) -> Client:
     return Client(FakeRuntime(script))
 
 
-@pytest.mark.parametrize("method", ["check_saved_references", "first_draft"])
+@pytest.mark.parametrize("method", [
+    "check_saved_references", "first_draft", "sql_correction_requests"])
 def test_previous_workers_can_open_history_but_cannot_claim_new_features(tmp_path, method):
     from copy import deepcopy
 
-    from casefinder.case360.client import PRE_DRAFT_SCHEMA_HASH, PRE_REFERENCE_SCHEMA_HASH
+    from casefinder.case360.client import (
+        PRE_CORRECTION_SCHEMA_HASH,
+        PRE_DRAFT_SCHEMA_HASH,
+        PRE_REFERENCE_SCHEMA_HASH,
+    )
     from casefinder.case360.models import SCHEMA
 
     schema = deepcopy(SCHEMA)
     commands = schema["$defs"]["command"]["oneOf"]
+    note = next(c for c in commands if c["properties"]["method"]["const"] == "save_feedback")
+    del note["properties"]["params"]["properties"]["correction_target"]
     read = next(c for c in commands if c["properties"]["method"]["const"] == "read_artifact")
     artifact = read["properties"]["params"]["properties"]["artifact_id"]
-    artifact["pattern"] = artifact["pattern"].replace("|first_draft", "")
+    if method != "sql_correction_requests":
+        artifact["pattern"] = artifact["pattern"].replace("|first_draft", "")
     if method == "check_saved_references":
         assert commands.pop()["properties"]["method"]["const"] == method
     old = hashlib.sha256((json.dumps(schema, indent=2) + "\n").encode()).hexdigest()
-    assert old == (PRE_DRAFT_SCHEMA_HASH if method == "first_draft" else PRE_REFERENCE_SCHEMA_HASH)
+    assert old == {"sql_correction_requests": PRE_CORRECTION_SCHEMA_HASH,
+                   "first_draft": PRE_DRAFT_SCHEMA_HASH,
+                   "check_saved_references": PRE_REFERENCE_SCHEMA_HASH}[method]
 
     async def check():
         for claims in (False, True):
             client = fake(tmp_path, "result={'ready':True}")
             script = tmp_path / "fake_worker.py"
             content = script.read_text().replace(SCHEMA_HASH, old)
+            if method == "sql_correction_requests" and not claims:
+                content = content.replace("'protocol':P,'schema_sha256':S",
+                                          "'protocol':P,'schema_sha256':S,'capabilities':['first_draft']")
             if claims:
                 content = content.replace("'protocol':P,'schema_sha256':S",
                                           f"'protocol':P,'schema_sha256':S,'capabilities':['{method}']")
@@ -90,7 +103,9 @@ def test_previous_workers_can_open_history_but_cannot_claim_new_features(tmp_pat
                 else:
                     assert (await client.request("health"))["ready"]
                     with pytest.raises(BridgeError) as err:
-                        if method == "first_draft":
+                        if method == "sql_correction_requests":
+                            await client.request("save_feedback", {"correction_target": {}})
+                        elif method == "first_draft":
                             await client.request("read_artifact", {"artifact_id": method})
                         else:
                             await client.request(method)

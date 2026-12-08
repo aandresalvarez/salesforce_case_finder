@@ -70,13 +70,15 @@ reference shown on screen. Do not start a duplicate request.
 - After a scope change, confirm the updated study decision before requesting a new draft. Earlier SQL is available for comparison and applies to the earlier scope.
 - Select **Compare SQL** on a saved revision or a later author draft. Check the cohort and each added, removed or changed output. Changing the study list can change the cohort even when the SQL is identical.
 
-## Keep review notes
+## Keep review notes and request a SQL correction
 
 1. Open **Analyst feedback** on the saved report. Your notes load automatically.
-2. Choose the **Affected requirements** by ID and description. Enter the expected behavior. If the report has several SQL versions, mention the version you reviewed. Leave out patient identifiers.
-3. Select **Save feedback**. Look for your note number under **Saved feedback**. If a confirmation is missing, use **Refresh feedback** and check the notes before saving again.
+2. For a general note, leave **General feedback on this report** selected. If **Feedback or SQL correction** is available, you can choose a specific SQL version and its cohort or numbered output. To discuss a saved review copy, open that copy first.
+3. Choose any **Affected requirements** by ID and description. Describe the change and expected result. Leave out patient identifiers. Select **Save correction request** or **Save feedback**. Look for your note number and query under **Saved feedback**. If confirmation is missing, use **Refresh feedback** and check the notes before saving again.
 
-Notes stay on this computer. They leave SQL and the review decision unchanged. To include notes in a local review package, select **feedback** in **Include in export**. Check the contents before you share a package.
+Saving keeps a local record for the reviewer. It leaves SQL and the review decision unchanged and makes no model call. For a review package, open the original analysis and choose **feedback** in **Include in export**. Select **sql** as well to include the exact queries linked to this report, even earlier versions. Check the contents before you share the package. The link index is in `corrections/index.json`.
+
+Older installations such as RC21 support general notes only. Mention the version in the note and check the exported SQL separately. Those installations export the latest author draft.
 
 ## Resume after an interruption
 
