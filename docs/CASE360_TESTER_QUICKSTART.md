@@ -7,12 +7,12 @@ Use an Apple Silicon Mac with macOS 13 or later, or Windows x64. The pilot owner
 1. Let any active work finish or stop it from the app. Close the beta and Case Finder after saving your work. Install the supplied wheel first, including when updating. Run the commands below from the folder with the wheel in Terminal on Mac or PowerShell on Windows. See the Case Finder README for uv installation.
 
 ```text
-uv tool install --force --python 3.13 ./casefinder-2.2.3rc14-py3-none-any.whl
+uv tool install --force --python 3.13 ./casefinder-2.2.3rc15-py3-none-any.whl
 casefinder --version
 casefinder
 ```
 
-2. Check that the version is `2.2.3rc14`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
+2. Check that the version is `2.2.3rc15`. Open **Settings → Manage beta installation**. If the connection screen appears first, use **Case 360 Beta settings** there.
 3. Choose **Install from private ZIP** or **Update from private ZIP** and select the supplied ZIP for your system. Click **Case 360 Beta** to open it. For later visits, just use the sidebar.
 
 ## Connect your own account
